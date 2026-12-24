@@ -328,9 +328,9 @@
 
   /* How much of a message is spoiled at each clarity setting. */
   var GARBLE = {
-    1: { lost: 0.22, wrong: 0.08, grid: 12, drop: 0.22, shift: 0.18, stray: 0.03 },
-    2: { lost: 0.30, wrong: 0.14, grid: 10, drop: 0.30, shift: 0.25, stray: 0.04 },
-    3: { lost: 0.38, wrong: 0.20, grid: 8, drop: 0.38, shift: 0.32, stray: 0.05 }
+    1: { lost: 0.28, wrong: 0.14, gap: 0.20, grid: 12, drop: 0.22, shift: 0.18, stray: 0.03 },
+    2: { lost: 0.36, wrong: 0.20, gap: 0.30, grid: 10, drop: 0.30, shift: 0.25, stray: 0.04 },
+    3: { lost: 0.44, wrong: 0.26, gap: 0.40, grid: 8, drop: 0.38, shift: 0.32, stray: 0.05 }
   };
   function garbleLevel(level) { return GARBLE[level] || GARBLE[2]; }
 
@@ -342,15 +342,16 @@
   }
 
   /* Typed message: some letters are lost (shown as _) and some are swapped for a
-     wrong letter, so no surviving letter can be fully trusted. Spaces are kept. */
+     wrong letter, so no surviving letter can be fully trusted. Some spaces
+     vanish too, running words together so their lengths give less away. */
   function garbleText(text, level, rng) {
     var g = garbleLevel(level);
     var clean = cleanMessage(text);
     var out = '';
     for (var i = 0; i < clean.length; i++) {
       var ch = clean.charAt(i);
-      if (ch === ' ') { out += ' '; continue; }
       var roll = randInt(1000, rng) / 1000;
+      if (ch === ' ') { if (roll >= g.gap) out += ' '; continue; }
       if (roll < g.lost) out += '_';
       else if (roll < g.lost + g.wrong) {
         var other;

@@ -387,7 +387,7 @@
         '<div class="grow"></div><div class="row">' + btn('Clear', 'ghostClear') + btn('Send', 'ghostSend', 'primary') + '</div>';
     } else {
       html += '<input class="ghost-input" type="text" id="ghostText" maxlength="' + M.MAX_MESSAGE + '" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Your message" placeholder="Up to ' + M.MAX_MESSAGE + ' letters">' +
-        '<p class="small muted">Letters, numbers and spaces only. Some letters will be lost and some changed.</p>' +
+        '<p class="small muted">Letters, numbers and spaces only. Some letters will be lost, some changed, and some words run together.</p>' +
         '<div class="grow"></div>' + btn('Send', 'ghostSend', 'primary');
     }
     return html + btn('Send nothing', 'ghostSkip');
@@ -416,7 +416,7 @@
       html += '<div class="panel result"><div class="big">Silence</div><p class="muted">You are the medium, but the dead sent nothing tonight.</p></div>';
     } else {
       html += '<p>You are the medium. ' + (heard.length === 1 ? 'One message has' : heard.length + ' messages have') + ' come through. ' +
-        (G.settings.ghostMode === 'draw' ? 'Parts are missing and some marks are false.' : 'A _ is a lost letter, and some letters are wrong.') +
+        (G.settings.ghostMode === 'draw' ? 'Parts are missing and some marks are false.' : 'A _ is a lost letter, some letters are wrong, and some spaces are missing.') +
         ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
     }
     return html + '<div class="grow"></div><div class="sticky">' + btn('Listen…', 'spiritDone', 'primary', 'id="spiritGo" disabled') + '</div>';
