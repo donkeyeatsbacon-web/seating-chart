@@ -214,7 +214,7 @@
       '<li><strong>Mafia</strong> each rank three townspeople to kill: 3 points for a first choice, 2 for a second, 1 for a third. The highest total dies. If the top is tied, nobody dies.</li>' +
       '<li><strong>Doctors</strong> each protect one player per night: their first pick. A doctor cannot protect themselves or another doctor.</li>' +
       '<li><strong>Detectives</strong> each investigate one player per night, their first pick, and learn whether that player is mafia.</li>' +
-      '<li><strong>Mediums</strong> are optional. In a game with a medium, dead players become ghosts: at the start of each night each ghost may type or draw one message. A living medium sees the messages, garbled and unsigned: typed letters are scattered, turned and mixed with false ones. The dead may lie. Every other living player sees the same messages drowned in noise, for the same length of time, so nobody can tell who the medium is.</li>' +
+      '<li><strong>Mediums</strong> are optional. In a game with a medium, dead players become ghosts: at the start of each night each ghost may type or draw one message. A living medium sees the messages, garbled and unsigned: every typed letter arrives, but scattered, turned, drifting and mixed with false ones, and can be dragged about. The dead may lie. Every other living player sees the same messages drowned in noise, for the same length of time, so nobody can tell who the medium is.</li>' +
       '<li><strong>Villagers</strong> pick who they suspect. It does not change the game, but it keeps every turn looking the same.</li>' +
       '<li>The mayor can switch to one pick each instead of three. Then the most-picked name among the mafia dies, and a tie goes to the mafia member who played last.</li></ul>' +
       '<h2>Day</h2><ul>' +
@@ -387,16 +387,20 @@
         '<div class="grow"></div><div class="row">' + btn('Clear', 'ghostClear') + btn('Send', 'ghostSend', 'primary') + '</div>';
     } else {
       html += '<input class="ghost-input" type="text" id="ghostText" maxlength="' + M.MAX_MESSAGE + '" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Your message" placeholder="Up to ' + M.MAX_MESSAGE + ' letters">' +
-        '<p class="small muted">Letters, numbers and spaces only. Your letters will be scattered across the page. Some will be lost, some changed, and false ones mixed in.</p>' +
+        '<p class="small muted">Letters, numbers and spaces only. Every letter will arrive, but scattered across the page, turned about and mixed with false ones.</p>' +
         '<div class="grow"></div>' + btn('Send', 'ghostSend', 'primary');
     }
     return html + btn('Send nothing', 'ghostSkip');
   };
 
-  /* Letters thrown across a box. Each glyph is [letter, x, y, turn, size]. */
+  /* Letters thrown across a box. Each glyph is [letter, x, y, turn, size].
+     Every letter drifts gently on its own and can be dragged about (bindFields). */
   function glyphField(glyphs, cls) {
-    return '<div class="spirit-field ' + (cls || '') + '" aria-hidden="true">' + glyphs.map(function (g) {
-      return '<span style="left:' + g[1] / 10 + '%;top:' + g[2] / 10 + '%;font-size:' + g[4] + '%;transform:translate(-50%,-50%) rotate(' + g[3] + 'deg)">' + esc(g[0]) + '</span>';
+    function wob() { return (Math.random() * 14 - 7).toFixed(1) + 'px'; }
+    return '<div class="spirit-field ' + (cls || '') + '">' + glyphs.map(function (g) {
+      return '<span class="g" style="left:' + g[1] / 10 + '%;top:' + g[2] / 10 + '%;font-size:' + g[4] + '%;--dx:' + wob() + ';--dy:' + wob() +
+        ';animation-duration:' + (4 + Math.random() * 5).toFixed(1) + 's;animation-delay:-' + (Math.random() * 6).toFixed(1) + 's">' +
+        '<i style="transform:rotate(' + g[3] + 'deg)">' + esc(g[0]) + '</i></span>';
     }).join('') + '</div>';
   }
 
@@ -447,13 +451,13 @@
     var html = bar('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length) +
       '<h2>' + nm(id) + ', the dead are trying to speak</h2>';
     if (heard === null) {
-      html += '<p>You are not a medium. To you it is only noise.</p>' + noiseHtml();
+      html += '<p>You are not a medium. To you it is only noise' + (draw ? '.' : ', though you may drag the letters about.') + '</p>' + noiseHtml();
     } else if (!heard.length) {
       html += '<div class="panel result"><div class="big">Silence</div><p class="muted">You are the medium, but the dead sent nothing tonight.</p></div>';
     } else {
       html += '<p>You are the medium. ' + (heard.length === 1 ? 'One message has' : heard.length + ' messages have') + ' come through. ' +
         (draw ? 'Parts are missing and some marks are false.'
-          : 'It began at the top left, but the letters have drifted and turned. Some are missing, some are wrong, and some were never sent.') +
+          : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned. Drag them to rearrange.') +
         ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
     }
     return html + '<div class="grow"></div><div class="sticky">' + btn('Listen…', 'spiritDone', 'primary', 'id="spiritGo" disabled') + '</div>';
@@ -892,6 +896,32 @@
     pad.addEventListener('pointercancel', end);
   }
 
+  /* Lets a player drag the floating letters around their box. */
+  function bindFields() {
+    Array.prototype.forEach.call(document.querySelectorAll('.spirit-field'), function (field) {
+      var held = null;
+      var top = 1;
+      field.addEventListener('pointerdown', function (e) {
+        var g = e.target.closest ? e.target.closest('.g') : null;
+        if (!g) return;
+        e.preventDefault();
+        held = g;
+        g.classList.add('held');
+        g.style.zIndex = ++top;
+        try { g.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      });
+      field.addEventListener('pointermove', function (e) {
+        if (!held) return;
+        var r = field.getBoundingClientRect();
+        held.style.left = Math.min(97, Math.max(3, 100 * (e.clientX - r.left) / r.width)) + '%';
+        held.style.top = Math.min(97, Math.max(3, 100 * (e.clientY - r.top) / r.height)) + '%';
+      });
+      function drop() { if (held) held.classList.remove('held'); held = null; }
+      field.addEventListener('pointerup', drop);
+      field.addEventListener('pointercancel', drop);
+    });
+  }
+
   function tickSpirit() {
     var go = document.getElementById('spiritGo');
     if (!go) return;
@@ -967,7 +997,7 @@
 
     if (ui.screen === 'reveal') bindHold();
     if (ui.screen === 'ghostWrite' && document.getElementById('pad')) bindPad();
-    if (ui.screen === 'spirits') { tickSpirit(); timerHandle = setInterval(tickSpirit, 250); }
+    if (ui.screen === 'spirits') { bindFields(); tickSpirit(); timerHandle = setInterval(tickSpirit, 250); }
     if (ui.screen === 'day' && ui.timerEnd) { tick(); timerHandle = setInterval(tick, 250); }
   }
 

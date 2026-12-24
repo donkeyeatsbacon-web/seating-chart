@@ -328,9 +328,9 @@
 
   /* How much of a message is spoiled at each clarity setting. */
   var GARBLE = {
-    1: { lost: 0.25, wrong: 0.15, extra: 0.35, jitter: 0.7, turn: 60, grid: 12, drop: 0.22, shift: 0.18, stray: 0.03 },
-    2: { lost: 0.33, wrong: 0.20, extra: 0.55, jitter: 1.3, turn: 120, grid: 10, drop: 0.30, shift: 0.25, stray: 0.04 },
-    3: { lost: 0.40, wrong: 0.26, extra: 0.80, jitter: 2.0, turn: 180, grid: 8, drop: 0.38, shift: 0.32, stray: 0.05 }
+    1: { extra: 0.5, jitter: 0.7, turn: 60, grid: 12, drop: 0.22, shift: 0.18, stray: 0.03 },
+    2: { extra: 0.9, jitter: 1.3, turn: 120, grid: 10, drop: 0.30, shift: 0.25, stray: 0.04 },
+    3: { extra: 1.4, jitter: 2.0, turn: 180, grid: 8, drop: 0.38, shift: 0.32, stray: 0.05 }
   };
   function garbleLevel(level) { return GARBLE[level] || GARBLE[2]; }
 
@@ -344,26 +344,14 @@
     return String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/ +/g, ' ').trim().slice(0, MAX_MESSAGE).trim();
   }
 
-  /* Typed message, step 1: the letters that get through, in order. Spaces go,
-     some letters are lost, some are swapped for a wrong letter, and false
-     letters are slipped in between, so no letter can be fully trusted. */
+  /* Typed message, step 1: every letter of the message, in order and unchanged,
+     with false letters slipped in between. Spaces go, so word lengths are hidden. */
   function garbleText(text, level, rng) {
     var g = garbleLevel(level);
     var clean = cleanMessage(text).replace(/ /g, '');
-    var out = [];
-    var i;
-    for (i = 0; i < clean.length; i++) {
-      var ch = clean.charAt(i);
-      var roll = randInt(1000, rng) / 1000;
-      if (roll < g.lost) continue;
-      if (roll < g.lost + g.wrong) {
-        var other;
-        do { other = randomLetter(rng); } while (other === ch);
-        out.push(other);
-      } else out.push(ch);
-    }
-    var extra = Math.max(1, Math.round(clean.length * g.extra));
-    for (i = 0; i < extra; i++) out.splice(randInt(out.length + 1, rng), 0, randomLetter(rng));
+    var out = clean.split('');
+    var extra = Math.max(2, Math.round(clean.length * g.extra));
+    for (var i = 0; i < extra; i++) out.splice(randInt(out.length + 1, rng), 0, randomLetter(rng));
     return out.join('');
   }
 
