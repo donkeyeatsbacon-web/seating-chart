@@ -328,38 +328,69 @@
 
   /* How much of a message is spoiled at each clarity setting. */
   var GARBLE = {
-    1: { lost: 0.28, wrong: 0.14, gap: 0.20, grid: 12, drop: 0.22, shift: 0.18, stray: 0.03 },
-    2: { lost: 0.36, wrong: 0.20, gap: 0.30, grid: 10, drop: 0.30, shift: 0.25, stray: 0.04 },
-    3: { lost: 0.44, wrong: 0.26, gap: 0.40, grid: 8, drop: 0.38, shift: 0.32, stray: 0.05 }
+    1: { lost: 0.25, wrong: 0.15, extra: 0.35, jitter: 0.7, turn: 60, grid: 12, drop: 0.22, shift: 0.18, stray: 0.03 },
+    2: { lost: 0.33, wrong: 0.20, extra: 0.55, jitter: 1.3, turn: 120, grid: 10, drop: 0.30, shift: 0.25, stray: 0.04 },
+    3: { lost: 0.40, wrong: 0.26, extra: 0.80, jitter: 2.0, turn: 180, grid: 8, drop: 0.38, shift: 0.32, stray: 0.05 }
   };
   function garbleLevel(level) { return GARBLE[level] || GARBLE[2]; }
 
-  var LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  /* Letters in roughly the mix found in English, so that false letters look
+     as likely as real ones. */
+  var LETTERS = 'EEEEEEEEEEEETTTTTTTTTAAAAAAAAOOOOOOOIIIIIIINNNNNNNSSSSSSRRRRRRHHHHHHDDDDLLLLUUUCCCMMMFFYYWWGGPPBBVKXQJZ';
+  function randomLetter(rng) { return LETTERS.charAt(randInt(LETTERS.length, rng)); }
 
   /* Letters, digits and single spaces only, in capitals, cut to the length limit. */
   function cleanMessage(text) {
     return String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/ +/g, ' ').trim().slice(0, MAX_MESSAGE).trim();
   }
 
-  /* Typed message: some letters are lost (shown as _) and some are swapped for a
-     wrong letter, so no surviving letter can be fully trusted. Some spaces
-     vanish too, running words together so their lengths give less away. */
+  /* Typed message, step 1: the letters that get through, in order. Spaces go,
+     some letters are lost, some are swapped for a wrong letter, and false
+     letters are slipped in between, so no letter can be fully trusted. */
   function garbleText(text, level, rng) {
     var g = garbleLevel(level);
-    var clean = cleanMessage(text);
-    var out = '';
-    for (var i = 0; i < clean.length; i++) {
+    var clean = cleanMessage(text).replace(/ /g, '');
+    var out = [];
+    var i;
+    for (i = 0; i < clean.length; i++) {
       var ch = clean.charAt(i);
       var roll = randInt(1000, rng) / 1000;
-      if (ch === ' ') { if (roll >= g.gap) out += ' '; continue; }
-      if (roll < g.lost) out += '_';
-      else if (roll < g.lost + g.wrong) {
+      if (roll < g.lost) continue;
+      if (roll < g.lost + g.wrong) {
         var other;
-        do { other = LETTERS.charAt(randInt(26, rng)); } while (other === ch);
-        out += other;
-      } else out += ch;
+        do { other = randomLetter(rng); } while (other === ch);
+        out.push(other);
+      } else out.push(ch);
     }
-    return out;
+    var extra = Math.max(1, Math.round(clean.length * g.extra));
+    for (i = 0; i < extra; i++) out.splice(randInt(out.length + 1, rng), 0, randomLetter(rng));
+    return out.join('');
+  }
+
+  /* Typed message, step 2: the letters are thrown across the page. Each starts
+     from its place in reading order (left to right, top to bottom) and is then
+     pushed off course, turned and resized. The stronger the setting, the less
+     of the original order is left. Returns a list of [letter, x, y, turn, size]
+     with x and y from 0 to 1000, turn in degrees and size in percent. */
+  function scatterText(text, level, rng) {
+    var g = garbleLevel(level);
+    var letters = garbleText(text, level, rng);
+    var perRow = 5;
+    var rows = Math.max(1, Math.ceil(letters.length / perRow));
+    var glyphs = [];
+    function unit() { return randInt(2001, rng) / 1000 - 1; } // -1 to 1
+    for (var i = 0; i < letters.length; i++) {
+      var x = ((i % perRow) + 0.5 + unit() * g.jitter) / perRow;
+      var y = (Math.floor(i / perRow) + 0.5 + unit() * g.jitter) / rows;
+      glyphs.push([
+        letters.charAt(i),
+        Math.round(Math.min(0.95, Math.max(0.05, x)) * 1000),
+        Math.round(Math.min(0.93, Math.max(0.07, y)) * 1000),
+        Math.round(unit() * g.turn),
+        70 + randInt(101, rng)
+      ]);
+    }
+    return shuffle(glyphs, rng); // so the stored order gives nothing away
   }
 
   /* Drawn message: strokes are lists of [x, y] points from 0 to 1. The drawing is
@@ -423,7 +454,7 @@
     var level = game.settings.ghostClarity;
     var item = null;
     if (typeof message === 'string') {
-      if (cleanMessage(message)) item = { kind: 'text', text: garbleText(message, level, rng) };
+      if (cleanMessage(message)) item = { kind: 'text', glyphs: scatterText(message, level, rng) };
     } else if (message && message.length) {
       var d = garbleDrawing(message, level, rng);
       if (d.cells) item = { kind: 'draw', n: d.n, cells: d.cells };
@@ -432,6 +463,9 @@
     game.night.spirits.splice(randInt(game.night.spirits.length + 1, rng), 0, item);
     return true;
   }
+
+  /* A random letter for the noise shown to players who are not the medium. */
+  function noiseLetter(rng) { return randomLetter(rng); }
 
   /* What this player hears from the dead tonight: the messages for a living
      medium, and nothing for anyone else. */
@@ -487,6 +521,8 @@
     ghostsWrite: ghostsWrite,
     cleanMessage: cleanMessage,
     garbleText: garbleText,
+    scatterText: scatterText,
+    noiseLetter: noiseLetter,
     garbleDrawing: garbleDrawing,
     sendSpirit: sendSpirit,
     spiritsFor: spiritsFor,

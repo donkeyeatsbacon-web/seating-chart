@@ -214,7 +214,7 @@
       '<li><strong>Mafia</strong> each rank three townspeople to kill: 3 points for a first choice, 2 for a second, 1 for a third. The highest total dies. If the top is tied, nobody dies.</li>' +
       '<li><strong>Doctors</strong> each protect one player per night: their first pick. A doctor cannot protect themselves or another doctor.</li>' +
       '<li><strong>Detectives</strong> each investigate one player per night, their first pick, and learn whether that player is mafia.</li>' +
-      '<li><strong>Mediums</strong> are optional. In a game with a medium, dead players become ghosts: at the start of each night each ghost may type or draw one message. A living medium sees the messages, garbled and unsigned. The dead may lie. Every living player waits on a short "listening" screen, so nobody can tell who the medium is.</li>' +
+      '<li><strong>Mediums</strong> are optional. In a game with a medium, dead players become ghosts: at the start of each night each ghost may type or draw one message. A living medium sees the messages, garbled and unsigned: typed letters are scattered, turned and mixed with false ones. The dead may lie. Every other living player sees the same messages drowned in noise, for the same length of time, so nobody can tell who the medium is.</li>' +
       '<li><strong>Villagers</strong> pick who they suspect. It does not change the game, but it keeps every turn looking the same.</li>' +
       '<li>The mayor can switch to one pick each instead of three. Then the most-picked name among the mafia dies, and a tie goes to the mafia member who played last.</li></ul>' +
       '<h2>Day</h2><ul>' +
@@ -387,36 +387,73 @@
         '<div class="grow"></div><div class="row">' + btn('Clear', 'ghostClear') + btn('Send', 'ghostSend', 'primary') + '</div>';
     } else {
       html += '<input class="ghost-input" type="text" id="ghostText" maxlength="' + M.MAX_MESSAGE + '" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Your message" placeholder="Up to ' + M.MAX_MESSAGE + ' letters">' +
-        '<p class="small muted">Letters, numbers and spaces only. Some letters will be lost, some changed, and some words run together.</p>' +
+        '<p class="small muted">Letters, numbers and spaces only. Your letters will be scattered across the page. Some will be lost, some changed, and false ones mixed in.</p>' +
         '<div class="grow"></div>' + btn('Send', 'ghostSend', 'primary');
     }
     return html + btn('Send nothing', 'ghostSkip');
   };
 
-  function spiritHtml(m) {
-    if (m.kind === 'text') return '<div class="panel"><div class="spirit-text">' + esc(m.text) + '</div></div>';
-    var rects = '';
-    for (var i = 0; i < m.cells.length; i++) {
-      if (m.cells.charAt(i) === '1') rects += '<rect x="' + (i % m.n) + '" y="' + Math.floor(i / m.n) + '" width="1.03" height="1.03"/>';
-    }
-    return '<div class="panel"><svg class="spirit-draw" viewBox="0 0 ' + m.n + ' ' + m.n + '" role="img" aria-label="A garbled drawing">' + rects + '</svg></div>';
+  /* Letters thrown across a box. Each glyph is [letter, x, y, turn, size]. */
+  function glyphField(glyphs, cls) {
+    return '<div class="spirit-field ' + (cls || '') + '" aria-hidden="true">' + glyphs.map(function (g) {
+      return '<span style="left:' + g[1] / 10 + '%;top:' + g[2] / 10 + '%;font-size:' + g[4] + '%;transform:translate(-50%,-50%) rotate(' + g[3] + 'deg)">' + esc(g[0]) + '</span>';
+    }).join('') + '</div>';
   }
 
-  /* Every living player sees this screen for the same length of time, so that a
-     medium reading messages cannot be told apart from anyone else. */
+  function gridSvg(n, isOn) {
+    var rects = '';
+    for (var i = 0; i < n * n; i++) {
+      if (isOn(i)) rects += '<rect x="' + (i % n) + '" y="' + Math.floor(i / n) + '" width="1.03" height="1.03"/>';
+    }
+    return '<svg class="spirit-draw" viewBox="0 0 ' + n + ' ' + n + '" role="img" aria-label="A garbled drawing">' + rects + '</svg>';
+  }
+
+  /* One message as the medium sees it. */
+  function spiritHtml(m) {
+    if (m.kind === 'draw') return '<div class="panel">' + gridSvg(m.n, function (i) { return m.cells.charAt(i) === '1'; }) + '</div>';
+    if (m.glyphs) return '<div class="panel">' + glyphField(m.glyphs) + '</div>';
+    return '<div class="panel"><div class="spirit-text">' + esc(m.text) + '</div></div>';
+  }
+
+  var SEA = 150; // false letters shown to a player who is not the medium
+
+  /* What everyone else sees: tonight's messages are in there, but drowned.
+     Typed letters are re-thrown at random among many false ones. Drawn blocks
+     are only a little more likely to show than the false blocks around them. */
+  function noiseHtml() {
+    var all = G.night.spirits || [];
+    function unit(n) { return M.randInt(n); }
+    if (G.settings.ghostMode === 'draw') {
+      var n = all.length && all[0].n ? all[0].n : 10;
+      return '<div class="panel">' + gridSvg(n, function (i) {
+        var real = all.some(function (m) { return m.cells && m.cells.charAt(i) === '1'; });
+        return unit(100) < (real ? 60 : 45);
+      }) + '</div>';
+    }
+    var glyphs = [];
+    function toss(ch) { glyphs.push([ch, 30 + unit(941), 30 + unit(941), unit(361) - 180, 70 + unit(101)]); }
+    all.forEach(function (m) { (m.glyphs || []).forEach(function (g) { toss(g[0]); }); });
+    for (var i = 0; i < SEA; i++) toss(M.noiseLetter());
+    return glyphField(M.shuffle(glyphs), 'sea');
+  }
+
+  /* Every living player sees a screen like this for the same length of time, so
+     that a medium reading messages cannot be told apart from anyone else. */
   screens.spirits = function () {
     var order = M.turnOrder(G);
     var id = order[ui.turn];
     var heard = M.spiritsFor(G, id);
+    var draw = G.settings.ghostMode === 'draw';
     var html = bar('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length) +
       '<h2>' + nm(id) + ', the dead are trying to speak</h2>';
     if (heard === null) {
-      html += '<div class="panel result"><div class="big">You hear nothing</div><p class="muted">Only a medium can hear the dead. Wait here a moment, so that nobody can tell who is listening.</p></div>';
+      html += '<p>You are not a medium. To you it is only noise.</p>' + noiseHtml();
     } else if (!heard.length) {
       html += '<div class="panel result"><div class="big">Silence</div><p class="muted">You are the medium, but the dead sent nothing tonight.</p></div>';
     } else {
       html += '<p>You are the medium. ' + (heard.length === 1 ? 'One message has' : heard.length + ' messages have') + ' come through. ' +
-        (G.settings.ghostMode === 'draw' ? 'Parts are missing and some marks are false.' : 'A _ is a lost letter, some letters are wrong, and some spaces are missing.') +
+        (draw ? 'Parts are missing and some marks are false.'
+          : 'It began at the top left, but the letters have drifted and turned. Some are missing, some are wrong, and some were never sent.') +
         ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
     }
     return html + '<div class="grow"></div><div class="sticky">' + btn('Listen…', 'spiritDone', 'primary', 'id="spiritGo" disabled') + '</div>';
