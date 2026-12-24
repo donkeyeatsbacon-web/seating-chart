@@ -328,9 +328,9 @@
 
   /* How much of a message is spoiled at each clarity setting. */
   var GARBLE = {
-    1: { lost: 0.22, wrong: 0.08, grid: 16, drop: 0.10, stray: 0.015 },
-    2: { lost: 0.30, wrong: 0.14, grid: 12, drop: 0.18, stray: 0.025 },
-    3: { lost: 0.38, wrong: 0.20, grid: 10, drop: 0.28, stray: 0.035 }
+    1: { lost: 0.22, wrong: 0.08, grid: 12, drop: 0.22, shift: 0.18, stray: 0.03 },
+    2: { lost: 0.30, wrong: 0.14, grid: 10, drop: 0.30, shift: 0.25, stray: 0.04 },
+    3: { lost: 0.38, wrong: 0.20, grid: 8, drop: 0.38, shift: 0.32, stray: 0.05 }
   };
   function garbleLevel(level) { return GARBLE[level] || GARBLE[2]; }
 
@@ -362,8 +362,8 @@
   }
 
   /* Drawn message: strokes are lists of [x, y] points from 0 to 1. The drawing is
-     reduced to a coarse grid of blocks, then some blocks are dropped and a few
-     stray ones added. Returns { n, cells } where cells is a string of 0s and 1s. */
+     reduced to a coarse grid of blocks, then some blocks are dropped, some are
+     nudged out of place and a few stray ones are added. Returns { n, cells } where cells is a string of 0s and 1s. */
   function garbleDrawing(strokes, level, rng) {
     var g = garbleLevel(level);
     var n = g.grid;
@@ -387,9 +387,22 @@
     });
     var drawn = on.filter(Boolean).length;
     if (!drawn) return { n: n, cells: '' };
+    // Each block is dropped, nudged one square sideways or up or down, or kept.
+    var out = [];
+    for (i = 0; i < n * n; i++) out.push(false);
     for (i = 0; i < on.length; i++) {
-      if (on[i] && randInt(1000, rng) / 1000 < g.drop) on[i] = false;
+      if (!on[i]) continue;
+      var roll = randInt(1000, rng) / 1000;
+      if (roll < g.drop) continue;
+      var x = i % n, y = Math.floor(i / n);
+      if (roll < g.drop + g.shift) {
+        var dir = randInt(4, rng);
+        x = Math.min(n - 1, Math.max(0, x + (dir === 0 ? 1 : dir === 1 ? -1 : 0)));
+        y = Math.min(n - 1, Math.max(0, y + (dir === 2 ? 1 : dir === 3 ? -1 : 0)));
+      }
+      out[y * n + x] = true;
     }
+    on = out;
     var stray = Math.round(n * n * g.stray);
     for (i = 0; i < stray; i++) on[randInt(n * n, rng)] = true;
     return { n: n, cells: on.map(function (v) { return v ? '1' : '0'; }).join('') };
