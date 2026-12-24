@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14181d">
+<meta name="robots" content="noindex, nofollow">
+<title>Secret Roles Companion</title>
+<style>
+  :root { --bg: #14181d; --card: #1f262e; --line: #34404c; --ink: #eef1f4; --dim: #9aa7b3; --go: #4f9d7a; --warn: #c9853a; --lib: #6aa9e0; --fas: #e07a5f; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 18px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  #app { max-width: 560px; min-height: 100%; margin: 0 auto; padding: 24px 18px 32px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 1.7rem; margin: 0; }
+  h2 { font-size: 1.35rem; margin: 0; }
+  p { margin: 0; }
+  .dim { color: var(--dim); }
+  .small { font-size: .9rem; }
+  .spacer { flex: 1; }
+  button { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; width: 100%; cursor: pointer; text-align: center; }
+  button.go { background: var(--go); border-color: var(--go); color: #08130e; font-weight: 600; }
+  button.warn { border-color: var(--warn); color: var(--warn); }
+  button:disabled { opacity: .4; cursor: default; }
+  button.pick { text-align: left; }
+  button.pick.on { border-color: var(--go); box-shadow: inset 0 0 0 1px var(--go); }
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row input { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .row .num { width: 1.6em; text-align: right; color: var(--dim); }
+  .row button { width: auto; padding: 12px 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .card ul { margin: 6px 0 0; padding-left: 1.2em; }
+  .card li { margin: 4px 0; }
+  .hold { flex: 1; min-height: 300px; border: 2px dashed var(--line); border-radius: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 18px; text-align: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  .hold .secret { display: none; flex-direction: column; gap: 10px; align-items: center; }
+  .hold.show { border-style: solid; }
+  .hold.show .secret { display: flex; }
+  .hold.show .cover { display: none; }
+  .big { font-size: 2rem; font-weight: 700; }
+  .lib { color: var(--lib); }
+  .fas { color: var(--fas); }
+  .tag { font-size: .8rem; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; margin-left: 8px; }
+  .seat { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .seat:last-child { border-bottom: 0; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function () {
+  'use strict';
+
+  var KEY = 'secret-roles-companion.';
+  var MIN = 5, MAX = 10;
+  var LOCK_MS = 4000; // every player keeps the device at least this long, so nobody's turn stands out
+  // Ordinary Fascists for each table size. Hitler is always one more.
+  var FASCISTS = { 5: 1, 6: 1, 7: 2, 8: 2, 9: 3, 10: 3 };
+  var ROLE = { L: 'Liberal', F: 'Fascist', H: 'Hitler' };
+
+  var G = load('game');           // the game in progress, or null
+  var names = load('names') || ['', '', '', '', ''];
+  var S = { name: 'home' };       // the screen showing now; never saved
+  var timer = null;
+
+  function load(k) { try { return JSON.parse(localStorage.getItem(KEY + k)); } catch (e) { return null; } }
+  function save(k, v) { try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) {} }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function nm(i) { return esc(G.players[i]); }
+
+  // A fair whole number from 0 to n-1, from the device's secure random source.
+  function randInt(n) {
+    var limit = Math.floor(4294967296 / n) * n, a = new Uint32Array(1);
+    do { crypto.getRandomValues(a); } while (a[0] >= limit);
+    return a[0] % n;
+  }
+  function shuffle(list) {
+    for (var i = list.length - 1; i > 0; i--) { var j = randInt(i + 1), t = list[i]; list[i] = list[j]; list[j] = t; }
+    return list;
+  }
+  function mix(n) { var f = FASCISTS[n]; return { L: n - f - 1, F: f, H: 1 }; }
+  function mixText(n) {
+    var m = mix(n);
+    return m.L + ' Liberals, ' + m.F + (m.F === 1 ? ' Fascist' : ' Fascists') + ' and Hitler';
+  }
+  function deal(players) {
+    var m = mix(players.length), roles = [];
+    for (var i = 0; i < m.L; i++) roles.push('L');
+    for (i = 0; i < m.F; i++) roles.push('F');
+    roles.push('H');
+    return { players: players, roles: shuffle(roles), dealt: 0, checked: [], log: [] };
+  }
+  function party(i) { return G.roles[i] === 'L' ? 'Liberal' : 'Fascist'; }
+  function partyClass(i) { return G.roles[i] === 'L' ? 'lib' : 'fas'; }
+  function who(role, except) {
+    var out = [];
+    G.roles.forEach(function (r, i) { if (r === role && i !== except) out.push(nm(i)); });
+    return out;
+  }
+  function listNames(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+
+  // What this player would learn with everyone's eyes closed.
+  function knowledge(i) {
+    var r = G.roles[i], small = G.players.length <= 6, others;
+    if (r === 'L') return 'You know nothing about anyone else.';
+    if (r === 'F') {
+      others = who('F', i);
+      return (others.length ? 'Your fellow ' + (others.length === 1 ? 'Fascist is ' : 'Fascists are ') + listNames(others) + '. ' : '') +
+        'Hitler is ' + who('H')[0] + '.' + (small ? ' Hitler knows who you are.' : ' Hitler does not know who you are.');
+    }
+    return small ? 'Your Fascist is ' + who('F')[0] + '.' : 'You do not know who the Fascists are. They know you.';
+  }
+
+  function go(name, extra) {
+    clearTimeout(timer);
+    S = extra || {}; S.name = name;
+    render();
+    window.scrollTo(0, 0);
+  }
+
+  var screens = {
+    home: function () {
+      return '<h1>Secret Roles Companion</h1>' +
+        '<p class="dim">An unofficial helper for game nights with Secret Hitler. It replaces the part where everyone closes their eyes, and it handles loyalty checks. You still need the board game for everything else. Not affiliated with or endorsed by the game\'s makers.</p>' +
+        '<div class="spacer"></div>' +
+        (G ? '<button class="go" data-a="resume">Resume the game</button>' : '') +
+        '<button class="' + (G ? '' : 'go') + '" data-a="players">New game</button>' +
+        '<button data-a="how">How it works</button>';
+    },
+
+    how: function () {
+      return '<h2>How it works</h2><div class="card"><ul>' +
+        '<li>Enter everyone\'s name in seat order. The app deals the secret roles at random, so leave the role and party cards in the box.</li>' +
+        '<li>Pass the device around. Each player presses and holds to see their role, and whatever they would have learned with eyes closed.</li>' +
+        '<li>With 5 or 6 players, Hitler and the Fascist know each other. With 7 to 10, the Fascists know each other and Hitler, but Hitler does not know them.</li>' +
+        '<li>When the board gives the President a loyalty check, choose it here. The President alone sees the other player\'s party, never their role, so Hitler shows as Fascist. Nobody can be checked twice.</li>' +
+        '<li>The President may say whatever they like about what they saw.</li>' +
+        '<li>Anyone may look at their own role again during the game.</li>' +
+        '</ul></div><div class="spacer"></div><button data-a="home">Back</button>';
+    },
+
+    players: function () {
+      var n = names.length, html = '<h2>Who is playing?</h2><p class="dim">Enter names in seat order.</p><div class="list">';
+      names.forEach(function (v, i) {
+        html += '<div class="row"><span class="num">' + (i + 1) + '</span><input data-i="' + i + '" value="' + esc(v) + '" maxlength="16" placeholder="Name" autocomplete="off">' +
+          (n > MIN ? '<button data-a="drop" data-i="' + i + '" aria-label="Remove">✕</button>' : '') + '</div>';
+      });
+      html += '</div>';
+      if (n < MAX) html += '<button data-a="add">Add a player</button>';
+      html += '<p class="dim" id="mix">' + n + ' players: ' + mixText(n) + '.</p><p class="warn small" id="err" style="color:var(--warn)"></p>' +
+        '<div class="spacer"></div><button class="go" data-a="deal">Deal the roles</button><button data-a="home">Back</button>';
+      return html;
+    },
+
+    pass: function () {
+      return '<div class="spacer"></div><h2>Pass the device to ' + nm(S.to) + '</h2>' +
+        '<p class="dim">Everyone else, look away from the screen.</p><div class="spacer"></div>' +
+        '<button class="go" data-a="passed">I am ' + nm(S.to) + '</button>';
+    },
+
+    role: function () {
+      var i = S.to, r = G.roles[i], last = S.why === 'deal' && i === G.players.length - 1;
+      var after = S.why === 'deal' && !last ? 'Then pass the device to ' + nm(i + 1) + '.' : 'Then put the device back on the table.';
+      return '<h2>' + nm(i) + ', this is for your eyes only</h2>' +
+        '<div class="hold" id="hold"><div class="cover"><p class="big">Press and hold</p><p class="dim">Your role shows only while you hold.</p></div>' +
+        '<div class="secret"><p class="dim">Your secret role</p><p class="big ' + (r === 'L' ? 'lib' : 'fas') + '">' + ROLE[r] + '</p>' +
+        '<p>Your party: <strong class="' + partyClass(i) + '">' + party(i) + '</strong></p><p>' + knowledge(i) + '</p></div></div>' +
+        '<button class="go" id="ok" data-a="roleDone" disabled>Press this button once you know your role</button>' +
+        '<p class="dim small">' + after + '</p>';
+    },
+
+    table: function () {
+      var html = '<h2>The game is on</h2><div class="card">';
+      G.players.forEach(function (p, i) {
+        html += '<div class="seat"><span>' + esc(p) + '</span>' + (G.checked.indexOf(i) >= 0 ? '<span class="tag">loyalty checked</span>' : '') + '</div>';
+      });
+      html += '</div>';
+      if (G.log.length) {
+        html += '<div class="card small"><strong>Loyalty checks so far</strong><ul>';
+        G.log.forEach(function (e) { html += '<li>' + nm(e.by) + ' checked ' + nm(e.on) + '</li>'; });
+        html += '</ul></div>';
+      }
+      return html + '<div class="spacer"></div>' +
+        '<button class="go" data-a="check">Loyalty check</button>' +
+        '<button data-a="peek">Look at my own role again</button>' +
+        '<button class="warn" data-a="askEnd">End the game and show every role</button>';
+    },
+
+    choose: function () {
+      // S.step: 'by' (who is President), 'on' (whom they check), 'me' (whose role to show again)
+      var title = { by: 'Who is the President?', on: 'Whose loyalty does ' + (S.by != null ? nm(S.by) : '') + ' check?', me: 'Who wants to look at their role?' }[S.step];
+      var html = '<h2>' + title + '</h2><div class="list">';
+      G.players.forEach(function (p, i) {
+        var off = S.step === 'on' && (i === S.by || G.checked.indexOf(i) >= 0);
+        html += '<button class="pick" data-a="chosen" data-i="' + i + '"' + (off ? ' disabled' : '') + '>' + esc(p) +
+          (S.step === 'on' && G.checked.indexOf(i) >= 0 ? '<span class="tag">already checked</span>' : '') + '</button>';
+      });
+      return html + '</div><div class="spacer"></div><button data-a="table">Cancel</button>';
+    },
+
+    loyalty: function () {
+      return '<h2>' + nm(S.to) + ', this is for your eyes only</h2>' +
+        '<div class="hold" id="hold"><div class="cover"><p class="big">Press and hold</p><p class="dim">' + nm(S.on) + '\'s party shows only while you hold.</p></div>' +
+        '<div class="secret"><p class="dim">' + nm(S.on) + '\'s party</p><p class="big ' + partyClass(S.on) + '">' + party(S.on) + '</p>' +
+        '<p class="dim">This is their party, not their role.</p></div></div>' +
+        '<button class="go" id="ok" data-a="table" disabled>Press this button once you have seen it</button>' +
+        '<p class="dim small">Then put the device back on the table. You may tell the others anything you like.</p>';
+    },
+
+    confirm: function () {
+      return '<div class="spacer"></div><h2>' + S.title + '</h2><p class="dim">' + S.text + '</p><div class="spacer"></div>' +
+        '<button class="warn" data-a="' + S.yes + '">' + S.label + '</button><button data-a="' + S.back + '">Cancel</button>';
+    },
+
+    over: function () {
+      var html = '<h2>Every role</h2><div class="card">';
+      G.players.forEach(function (p, i) {
+        html += '<div class="seat"><span>' + esc(p) + '</span><strong class="' + partyClass(i) + '">' + ROLE[G.roles[i]] + '</strong></div>';
+      });
+      return html + '</div><div class="spacer"></div><button class="go" data-a="again">Deal again with the same players</button><button data-a="finish">Finish</button>';
+    }
+  };
+
+  var actions = {
+    home: function () { go('home'); },
+    how: function () { go('how'); },
+    players: function () {
+      if (G) go('confirm', { title: 'Start a new game?', text: 'The game in progress will be thrown away.', label: 'Throw it away', yes: 'drop_game', back: 'home' });
+      else go('players');
+    },
+    drop_game: function () { G = null; save('game', null); go('players'); },
+    add: function () { if (names.length < MAX) names.push(''); save('names', names); go('players'); },
+    drop: function (el) { if (names.length > MIN) names.splice(+el.dataset.i, 1); save('names', names); go('players'); },
+    deal: function () {
+      var clean = names.map(function (n) { return n.trim().replace(/\s+/g, ' '); });
+      var lower = clean.map(function (n) { return n.toLowerCase(); });
+      var err = clean.some(function (n) { return !n; }) ? 'Every player needs a name.' :
+        lower.some(function (n, i) { return lower.indexOf(n) !== i; }) ? 'Two players have the same name.' : '';
+      if (err) { document.getElementById('err').textContent = err; return; }
+      names = clean; save('names', names);
+      G = deal(clean.slice()); save('game', G);
+      go('pass', { to: 0, why: 'deal' });
+    },
+    resume: function () {
+      if (G.dealt < G.players.length) go('pass', { to: G.dealt, why: 'deal' });
+      else go('table');
+    },
+    passed: function () {
+      if (S.why === 'check') {
+        // Counted from the moment the President takes the device, so it cannot be done twice.
+        G.checked.push(S.on); G.log.push({ by: S.to, on: S.on }); save('game', G);
+        go('loyalty', { to: S.to, on: S.on });
+      } else go('role', { to: S.to, why: S.why });
+    },
+    roleDone: function () {
+      if (S.why !== 'deal') return go('table');
+      G.dealt = S.to + 1; save('game', G);
+      if (G.dealt < G.players.length) go('pass', { to: G.dealt, why: 'deal' });
+      else go('table');
+    },
+    table: function () { go('table'); },
+    check: function () { go('choose', { step: 'by' }); },
+    peek: function () { go('choose', { step: 'me' }); },
+    chosen: function (el) {
+      var i = +el.dataset.i;
+      if (S.step === 'by') go('choose', { step: 'on', by: i });
+      else if (S.step === 'on') go('pass', { to: S.by, on: i, why: 'check' });
+      else go('pass', { to: i, why: 'peek' });
+    },
+    askEnd: function () { go('confirm', { title: 'Show every role?', text: 'Do this only when the game is over. Everyone will see who was who.', label: 'Show every role', yes: 'over', back: 'table' }); },
+    over: function () { go('over'); },
+    again: function () { G = deal(G.players.slice()); save('game', G); go('pass', { to: 0, why: 'deal' }); },
+    finish: function () { G = null; save('game', null); go('home'); }
+  };
+
+  // Press and hold shows the secret; letting go hides it. The button below
+  // unlocks only after a look and a short wait that is the same for everyone.
+  function bindHold() {
+    var box = document.getElementById('hold'), ok = document.getElementById('ok');
+    if (!box) return;
+    var seen = false, waited = false;
+    function unlock() { if (seen && waited && ok) ok.disabled = false; }
+    timer = setTimeout(function () { waited = true; unlock(); }, LOCK_MS);
+    function show(e) { e.preventDefault(); box.classList.add('show'); seen = true; unlock(); }
+    function hide() { box.classList.remove('show'); }
+    box.addEventListener('pointerdown', show);
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (t) { box.addEventListener(t, hide); });
+    box.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  }
+
+  function render() {
+    document.getElementById('app').innerHTML = screens[S.name]();
+    bindHold();
+  }
+
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-a]');
+    if (el && !el.disabled && actions[el.dataset.a]) actions[el.dataset.a](el);
+  });
+  document.addEventListener('input', function (e) {
+    if (e.target.dataset.i != null && S.name === 'players') { names[+e.target.dataset.i] = e.target.value; save('names', names); }
+  });
+  // Hide any secret if the page loses focus or goes to the background.
+  window.addEventListener('blur', function () { var b = document.getElementById('hold'); if (b) b.classList.remove('show'); });
+
+  window.__companion = { deal: deal, mix: mix }; // for checking the deal by hand
+  render();
+})();
+</script>
+</body>
+</html>
