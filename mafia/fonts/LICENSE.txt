@@ -1,7 +1,17 @@
-Fonts in this folder, downloaded from Google Fonts on 2026-12-23 (Latin subset):
+Fonts bundled with Mafia Pass and Play
+======================================
 
-playfair-display.woff2  Playfair Display, by Claus Eggers Sorensen
-special-elite.woff2     Special Elite, by Astigmatic
+Both font files were downloaded unchanged from Google Fonts (fonts.gstatic.com,
+Latin subset) on 2026-12-23. The licence texts were copied from Google's font
+repository (github.com/google/fonts) on 2026-12-24.
 
-Check each font's page on fonts.google.com for its licence text
-(SIL Open Font Licence 1.1 for Playfair Display; Apache Licence 2.0 for Special Elite).
+playfair-display.woff2
+  Playfair Display
+  Copyright 2017 The Playfair Display Project Authors
+  (https://github.com/clauseggers/Playfair-Display)
+  SIL Open Font License 1.1: see playfair-display-OFL.txt
+
+special-elite.woff2
+  Special Elite
+  Copyright (c) 2010 by Brian J. Bonislawsky DBA Astigmatic (AOETI)
+  Apache License 2.0: see special-elite-APACHE-2.0.txt
