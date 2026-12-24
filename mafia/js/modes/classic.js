@@ -23,6 +23,12 @@
       prompt: 'Choose one player to investigate tonight.',
       rankPrompt: 'Your first pick is the player you investigate tonight. Your other picks do nothing.'
     },
+    medium: {
+      name: 'Medium', team: 'town',
+      blurb: 'The dead can send you messages each night. They arrive garbled, you cannot tell who sent them, and the dead may lie.',
+      prompt: 'Choose the player you suspect most.',
+      rankPrompt: 'Pick the players you suspect most, most suspect first.'
+    },
     villager: {
       name: 'Villager', team: 'town',
       blurb: 'You have no night power. Find the mafia by talking and voting.',
@@ -34,6 +40,7 @@
   var MIN_PLAYERS = 5;
   var MAX_PLAYERS = 20;
   var RANK_SIZE = 3;
+  var MAX_MESSAGE = 24; // longest typed message from a ghost
 
   var DEFAULT_SETTINGS = {
     repeatProtect: false, // may a doctor protect the same player two nights running
@@ -44,7 +51,9 @@
     timer: 0,             // discussion timer in minutes, 0 = off
     showCounts: true,     // tell everyone how many of each role are in the game
     rank: true,           // every player ranks three names at night; a tied mafia ranking kills nobody
-    hiddenEnd: true       // the game does not say when the last mafia is out; the town must work it out
+    hiddenEnd: true,      // the game does not say when the last mafia is out; the town must work it out
+    ghostMode: 'type',    // how the dead write to a medium: 'type' or 'draw'
+    ghostClarity: 2       // how garbled their messages arrive: 1 = murky, 2 = faint, 3 = barely there
   };
 
   /* A whole number from 0 to n-1, every value equally likely.
@@ -75,9 +84,9 @@
     if (n < MIN_PLAYERS) return 'You need at least ' + MIN_PLAYERS + ' players.';
     if (n > MAX_PLAYERS) return 'The most players is ' + MAX_PLAYERS + '.';
     if (c.mafia < 1) return 'There must be at least 1 mafia.';
-    if (c.doctor < 0 || c.detective < 0) return 'Counts cannot be negative.';
+    if (c.doctor < 0 || c.detective < 0 || (c.medium || 0) < 0) return 'Counts cannot be negative.';
     if (c.mafia * 2 >= n) return 'Mafia must be fewer than half the players.';
-    if (c.mafia + c.doctor + c.detective > n) return 'There are more roles than players.';
+    if (c.mafia + c.doctor + c.detective + (c.medium || 0) > n) return 'There are more roles than players.';
     return null;
   }
 
@@ -115,6 +124,7 @@
     for (i = 0; i < counts.mafia; i++) deck.push('mafia');
     for (i = 0; i < counts.doctor; i++) deck.push('doctor');
     for (i = 0; i < counts.detective; i++) deck.push('detective');
+    for (i = 0; i < (counts.medium || 0); i++) deck.push('medium');
     while (deck.length < names.length) deck.push('villager');
     deck = shuffle(deck, rng);
     var settings = {};
@@ -127,10 +137,10 @@
         return { id: idx, name: name, role: deck[idx], alive: true };
       }),
       mayorId: opts.mayorId || 0,
-      counts: { mafia: counts.mafia, doctor: counts.doctor, detective: counts.detective },
+      counts: { mafia: counts.mafia, doctor: counts.doctor, detective: counts.detective, medium: counts.medium || 0 },
       settings: settings,
       round: 1,
-      night: { picks: {}, ranks: {}, order: [] },
+      night: { picks: {}, ranks: {}, order: [], ghosts: [], spirits: [] },
       lastProtect: {},
       morning: null,
       winner: null
@@ -263,7 +273,7 @@
       if (pick === undefined) return;
       var role = player(game, pid).role;
       if (role === 'doctor') { protectedIds[pick] = true; lastProtect[pid] = pick; }
-      if (role === 'villager') {
+      if (role === 'villager' || role === 'medium') {
         if (game.settings.rank) {
           rankOf(game, pid).forEach(function (t, place) {
             suspicion[t] = (suspicion[t] || 0) + rankPoints(place);
@@ -280,7 +290,7 @@
     }).sort(function (a, b) { return b.votes - a.votes || a.id - b.id; });
     game.lastProtect = lastProtect;
     game.morning = { round: game.round, killed: killed, tally: tally };
-    game.night = { picks: {}, ranks: {}, order: [] };
+    game.night = { picks: {}, ranks: {}, order: [], ghosts: [], spirits: [] };
     game.winner = checkWin(game);
     return game.morning;
   }
@@ -300,6 +310,121 @@
     var top = list.filter(function (x) { return x.votes === max; })
       .map(function (x) { return x.id; });
     return { counts: list, max: max, top: top };
+  }
+
+  /* ---------- the medium and the dead ---------- */
+
+  /* Dead players in seating order. */
+  function ghosts(game) {
+    return game.players.filter(function (p) { return !p.alive; })
+      .map(function (p) { return p.id; });
+  }
+
+  /* The dead write only in a game that was dealt a medium. It carries on after a
+     medium dies, so that nobody can tell from it whether the medium is alive. */
+  function ghostsWrite(game) {
+    return (game.counts.medium || 0) > 0 && ghosts(game).length > 0;
+  }
+
+  /* How much of a message is spoiled at each clarity setting. */
+  var GARBLE = {
+    1: { lost: 0.22, wrong: 0.08, grid: 16, drop: 0.10, stray: 0.015 },
+    2: { lost: 0.30, wrong: 0.14, grid: 12, drop: 0.18, stray: 0.025 },
+    3: { lost: 0.38, wrong: 0.20, grid: 10, drop: 0.28, stray: 0.035 }
+  };
+  function garbleLevel(level) { return GARBLE[level] || GARBLE[2]; }
+
+  var LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+  /* Letters, digits and single spaces only, in capitals, cut to the length limit. */
+  function cleanMessage(text) {
+    return String(text || '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').replace(/ +/g, ' ').trim().slice(0, MAX_MESSAGE).trim();
+  }
+
+  /* Typed message: some letters are lost (shown as _) and some are swapped for a
+     wrong letter, so no surviving letter can be fully trusted. Spaces are kept. */
+  function garbleText(text, level, rng) {
+    var g = garbleLevel(level);
+    var clean = cleanMessage(text);
+    var out = '';
+    for (var i = 0; i < clean.length; i++) {
+      var ch = clean.charAt(i);
+      if (ch === ' ') { out += ' '; continue; }
+      var roll = randInt(1000, rng) / 1000;
+      if (roll < g.lost) out += '_';
+      else if (roll < g.lost + g.wrong) {
+        var other;
+        do { other = LETTERS.charAt(randInt(26, rng)); } while (other === ch);
+        out += other;
+      } else out += ch;
+    }
+    return out;
+  }
+
+  /* Drawn message: strokes are lists of [x, y] points from 0 to 1. The drawing is
+     reduced to a coarse grid of blocks, then some blocks are dropped and a few
+     stray ones added. Returns { n, cells } where cells is a string of 0s and 1s. */
+  function garbleDrawing(strokes, level, rng) {
+    var g = garbleLevel(level);
+    var n = g.grid;
+    var on = [];
+    var i;
+    for (i = 0; i < n * n; i++) on.push(false);
+    function mark(x, y) {
+      var cx = Math.min(n - 1, Math.max(0, Math.floor(x * n)));
+      var cy = Math.min(n - 1, Math.max(0, Math.floor(y * n)));
+      on[cy * n + cx] = true;
+    }
+    (strokes || []).forEach(function (stroke) {
+      for (var k = 0; k < stroke.length; k++) {
+        var a = stroke[k];
+        var b = stroke[Math.min(k + 1, stroke.length - 1)];
+        var steps = Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])) * n * 2) + 1;
+        for (var t = 0; t <= steps; t++) {
+          mark(a[0] + (b[0] - a[0]) * t / steps, a[1] + (b[1] - a[1]) * t / steps);
+        }
+      }
+    });
+    var drawn = on.filter(Boolean).length;
+    if (!drawn) return { n: n, cells: '' };
+    for (i = 0; i < on.length; i++) {
+      if (on[i] && randInt(1000, rng) / 1000 < g.drop) on[i] = false;
+    }
+    var stray = Math.round(n * n * g.stray);
+    for (i = 0; i < stray; i++) on[randInt(n * n, rng)] = true;
+    return { n: n, cells: on.map(function (v) { return v ? '1' : '0'; }).join('') };
+  }
+
+  /* A dead player's turn to write tonight. message is typed text, a list of
+     strokes, or null to send nothing. Only the garbled form is kept, and it is
+     filed at a random place among tonight's messages so its sender cannot be
+     worked out from the order. */
+  function sendSpirit(game, id, message, rng) {
+    var me = player(game, id);
+    if (!me || me.alive) throw new Error('Only the dead can send a message.');
+    if (!ghostsWrite(game)) throw new Error('There is no medium in this game.');
+    if (!game.night.ghosts) { game.night.ghosts = []; game.night.spirits = []; }
+    if (game.night.ghosts.indexOf(id) !== -1) throw new Error('This ghost has already written tonight.');
+    game.night.ghosts.push(id);
+    var level = game.settings.ghostClarity;
+    var item = null;
+    if (typeof message === 'string') {
+      if (cleanMessage(message)) item = { kind: 'text', text: garbleText(message, level, rng) };
+    } else if (message && message.length) {
+      var d = garbleDrawing(message, level, rng);
+      if (d.cells) item = { kind: 'draw', n: d.n, cells: d.cells };
+    }
+    if (!item) return false;
+    game.night.spirits.splice(randInt(game.night.spirits.length + 1, rng), 0, item);
+    return true;
+  }
+
+  /* What this player hears from the dead tonight: the messages for a living
+     medium, and nothing for anyone else. */
+  function spiritsFor(game, id) {
+    var me = player(game, id);
+    if (!me.alive || me.role !== 'medium') return null;
+    return (game.night.spirits || []).slice();
   }
 
   function livingMafia(game) {
@@ -343,6 +468,14 @@
     MIN_PLAYERS: MIN_PLAYERS,
     MAX_PLAYERS: MAX_PLAYERS,
     RANK_SIZE: RANK_SIZE,
+    MAX_MESSAGE: MAX_MESSAGE,
+    ghosts: ghosts,
+    ghostsWrite: ghostsWrite,
+    cleanMessage: cleanMessage,
+    garbleText: garbleText,
+    garbleDrawing: garbleDrawing,
+    sendSpirit: sendSpirit,
+    spiritsFor: spiritsFor,
     picksNeeded: picksNeeded,
     rankOf: rankOf,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,

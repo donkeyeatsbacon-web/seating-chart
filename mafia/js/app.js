@@ -32,6 +32,7 @@
       counts: p.counts || null,
       countsFor: p.countsFor || 0,
       showRandom: p.showRandom !== false,
+      randomMedium: p.randomMedium === true,
       skin: p.skin === 'file' ? 'file' : 'noir',
       settings: settings
     };
@@ -80,9 +81,10 @@
   function countsLine() {
     if (!G.settings.showCounts) return 'The number of mafia, doctors and detectives is hidden in this game.';
     var c = G.counts;
-    var v = G.players.length - c.mafia - c.doctor - c.detective;
+    var med = c.medium || 0;
+    var v = G.players.length - c.mafia - c.doctor - c.detective - med;
     return 'In this game: ' + c.mafia + ' mafia, ' + plural(c.doctor, 'doctor') + ', ' +
-      plural(c.detective, 'detective') + ', ' + plural(v, 'villager') + '.';
+      plural(c.detective, 'detective') + ', ' + (med ? plural(med, 'medium') + ', ' : '') + plural(v, 'villager') + '.';
   }
 
   function bar(label) {
@@ -153,12 +155,14 @@
       prefs.counts = M.suggestCounts(n);
       prefs.countsFor = n;
     }
+    if (prefs.counts.medium === undefined) prefs.counts.medium = 0;
   }
 
   /* ---------- screens ---------- */
 
   var THEME = {
     nightPass: 'night', nightPick: 'night', nightAck: 'night',
+    ghostPass: 'night', ghostWrite: 'night', spirits: 'night',
     mayorPass: 'day', morning: 'day', day: 'day', voteOpen: 'day', votePass: 'day',
     votePick: 'day', voteTotals: 'day', dayResult: 'day'
   };
@@ -210,6 +214,7 @@
       '<li><strong>Mafia</strong> each rank three townspeople to kill: 3 points for a first choice, 2 for a second, 1 for a third. The highest total dies. If the top is tied, nobody dies.</li>' +
       '<li><strong>Doctors</strong> each protect one player per night: their first pick. A doctor cannot protect themselves or another doctor.</li>' +
       '<li><strong>Detectives</strong> each investigate one player per night, their first pick, and learn whether that player is mafia.</li>' +
+      '<li><strong>Mediums</strong> are optional. In a game with a medium, dead players become ghosts: at the start of each night each ghost may type or draw one message. A living medium sees the messages, garbled and unsigned. The dead may lie. Every living player waits on a short "listening" screen, so nobody can tell who the medium is.</li>' +
       '<li><strong>Villagers</strong> pick who they suspect. It does not change the game, but it keeps every turn looking the same.</li>' +
       '<li>The mayor can switch to one pick each instead of three. Then the most-picked name among the mafia dies, and a tie goes to the mafia member who played last.</li></ul>' +
       '<h2>Day</h2><ul>' +
@@ -271,9 +276,9 @@
     if (manual) {
       var c = prefs.counts;
       var err = M.validateCounts(n, c);
-      var villagers = n - c.mafia - c.doctor - c.detective;
+      var villagers = n - c.mafia - c.doctor - c.detective - c.medium;
       html += '<div class="panel">';
-      [['mafia', 'Mafia'], ['doctor', 'Doctors'], ['detective', 'Detectives']].forEach(function (r) {
+      [['mafia', 'Mafia'], ['doctor', 'Doctors'], ['detective', 'Detectives'], ['medium', 'Mediums']].forEach(function (r) {
         html += '<div class="stepper"><span class="role-' + r[0] + '"><strong>' + r[1] + '</strong></span><span class="ctl">' +
           '<button class="icon" data-act="step" data-role="' + r[0] + '" data-d="-1" aria-label="Fewer ' + r[1] + '">−</button>' +
           '<span class="val">' + c[r[0]] + '</span>' +
@@ -286,7 +291,9 @@
       html += '<div class="panel stack"><p>The app picks the counts when the game starts. With ' + n + ' players: 1 to ' + cap +
         ' mafia, 0 to ' + cap + ' doctors and 0 to ' + cap + ' detectives.</p>' +
         '<label class="opt"><span class="lbl">Tell everyone the counts<small>Off keeps them hidden until the game ends.</small></span>' +
-        '<input type="checkbox" data-pref="showRandom"' + (prefs.showRandom ? ' checked' : '') + '></label></div>';
+        '<input type="checkbox" data-pref="showRandom"' + (prefs.showRandom ? ' checked' : '') + '></label>' +
+        '<label class="opt"><span class="lbl">Include a medium<small>One player who receives garbled messages from the dead.</small></span>' +
+        '<input type="checkbox" data-pref="randomMedium"' + (prefs.randomMedium ? ' checked' : '') + '></label></div>';
     }
 
     function check(key, label, hint) {
@@ -307,6 +314,10 @@
       check('repeatProtect', 'Doctor may repeat', 'Allow protecting the same player two nights running.') +
       select('tie', 'Tied vote', 'What happens when the vote is tied.', [['none', 'Nobody is out'], ['mayor', 'Mayor decides']]) +
       select('timer', 'Discussion timer', 'Counts down during the day.', [[0, 'Off'], [2, '2 minutes'], [3, '3 minutes'], [5, '5 minutes']]) +
+      ((manual ? prefs.counts.medium > 0 : prefs.randomMedium)
+        ? select('ghostMode', 'Messages from the dead', 'How dead players write to the medium.', [['type', 'Typed'], ['draw', 'Drawn']]) +
+          select('ghostClarity', 'How garbled', 'How much of each message is spoiled on the way.', [[1, 'Murky'], [2, 'Faint'], [3, 'Barely there']])
+        : '') +
       check('revealOnDeath', 'Special: reveal role on death', 'Show what a dead player was. This can give away when the mafia are gone.') +
       '</div></div>' +
       '<div class="sticky">' + btn('Deal the roles', 'start', 'primary', manual && M.validateCounts(n, prefs.counts) ? 'disabled' : '') + '</div>';
@@ -351,6 +362,64 @@
     var p = P(order[ui.turn]);
     var note = ui.turn === 0 ? 'Night ' + G.round + ' falls. Every living player takes a turn and picks ' + (G.settings.rank ? 'three names' : 'one name') + '.' : 'Take your night turn in private.';
     return passScreen('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length, '🌙', 'Pass the device to', p.name, note, 'showNight');
+  };
+
+  /* ----- the dead write to the medium ----- */
+
+  screens.ghostPass = function () {
+    var dead = M.ghosts(G);
+    var p = P(dead[ui.turn]);
+    var note = (ui.turn === 0 ? 'Before the living take their turns, the dead may speak. ' : '') + 'Write your message in private.';
+    return passScreen('Night ' + G.round + ' · The dead · ' + (ui.turn + 1) + ' of ' + dead.length, '', 'Pass the device to the ghost of', p.name, note, 'showGhost');
+  };
+
+  screens.ghostWrite = function () {
+    var dead = M.ghosts(G);
+    var p = P(dead[ui.turn]);
+    var draw = G.settings.ghostMode === 'draw';
+    var html = bar('Night ' + G.round + ' · The dead · ' + (ui.turn + 1) + ' of ' + dead.length) +
+      '<h2>' + esc(p.name) + ', you are dead, but not silent</h2>' +
+      '<p>' + (draw ? 'Draw a message for the medium.' : 'Write a message for the medium.') +
+      ' It will arrive garbled, and nobody will know who sent it. You may say anything, true or false.</p>';
+    if (draw) {
+      html += '<canvas class="pad" id="pad" aria-label="Drawing area"></canvas>' +
+        '<p class="small muted">Draw big. Only a rough, blocky copy gets through.</p>' +
+        '<div class="grow"></div><div class="row">' + btn('Clear', 'ghostClear') + btn('Send', 'ghostSend', 'primary') + '</div>';
+    } else {
+      html += '<input class="ghost-input" type="text" id="ghostText" maxlength="' + M.MAX_MESSAGE + '" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Your message" placeholder="Up to ' + M.MAX_MESSAGE + ' letters">' +
+        '<p class="small muted">Letters, numbers and spaces only. Some letters will be lost and some changed.</p>' +
+        '<div class="grow"></div>' + btn('Send', 'ghostSend', 'primary');
+    }
+    return html + btn('Send nothing', 'ghostSkip');
+  };
+
+  function spiritHtml(m) {
+    if (m.kind === 'text') return '<div class="panel"><div class="spirit-text">' + esc(m.text) + '</div></div>';
+    var rects = '';
+    for (var i = 0; i < m.cells.length; i++) {
+      if (m.cells.charAt(i) === '1') rects += '<rect x="' + (i % m.n) + '" y="' + Math.floor(i / m.n) + '" width="1.03" height="1.03"/>';
+    }
+    return '<div class="panel"><svg class="spirit-draw" viewBox="0 0 ' + m.n + ' ' + m.n + '" role="img" aria-label="A garbled drawing">' + rects + '</svg></div>';
+  }
+
+  /* Every living player sees this screen for the same length of time, so that a
+     medium reading messages cannot be told apart from anyone else. */
+  screens.spirits = function () {
+    var order = M.turnOrder(G);
+    var id = order[ui.turn];
+    var heard = M.spiritsFor(G, id);
+    var html = bar('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length) +
+      '<h2>' + nm(id) + ', the dead are trying to speak</h2>';
+    if (heard === null) {
+      html += '<div class="panel result"><div class="big">You hear nothing</div><p class="muted">Only a medium can hear the dead. Wait here a moment, so that nobody can tell who is listening.</p></div>';
+    } else if (!heard.length) {
+      html += '<div class="panel result"><div class="big">Silence</div><p class="muted">You are the medium, but the dead sent nothing tonight.</p></div>';
+    } else {
+      html += '<p>You are the medium. ' + (heard.length === 1 ? 'One message has' : heard.length + ' messages have') + ' come through. ' +
+        (G.settings.ghostMode === 'draw' ? 'Parts are missing and some marks are false.' : 'A _ is a lost letter, and some letters are wrong.') +
+        ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
+    }
+    return html + '<div class="grow"></div><div class="sticky">' + btn('Listen…', 'spiritDone', 'primary', 'id="spiritGo" disabled') + '</div>';
   };
 
   screens.nightPick = function () {
@@ -612,7 +681,8 @@
       ui = saved.ui;
       // Never reopen straight onto a private screen: go back to its hand-over screen.
       if (ui.screen === 'reveal') ui = { screen: 'revealPass', turn: ui.turn };
-      else if (ui.screen === 'nightPick') ui = { screen: 'nightPass', turn: ui.turn };
+      else if (ui.screen === 'nightPick' || ui.screen === 'spirits') ui = { screen: 'nightPass', turn: ui.turn };
+      else if (ui.screen === 'ghostWrite') ui = { screen: 'ghostPass', turn: ui.turn };
       else if (ui.screen === 'nightAck') return advanceNight();
       else if (ui.screen === 'votePick') ui = { screen: 'votePass', turn: ui.turn, voters: ui.voters, votes: ui.votes };
       render();
@@ -648,6 +718,10 @@
       var n = prefs.names.length;
       var manual = prefs.countsMode === 'manual';
       var counts = manual ? prefs.counts : M.randomCounts(n);
+      if (!manual && prefs.randomMedium) {
+        var withMedium = { mafia: counts.mafia, doctor: counts.doctor, detective: counts.detective, medium: 1 };
+        if (!M.validateCounts(n, withMedium)) counts = withMedium;
+      }
       var settings = {};
       for (var k in prefs.settings) settings[k] = prefs.settings[k];
       settings.showCounts = manual || prefs.showRandom;
@@ -660,7 +734,16 @@
       if (ui.turn + 1 < G.players.length) go('revealPass', { turn: ui.turn + 1 });
       else go('mayorPass', { next: 'opening' });
     },
-    beginNight: function () { go('nightPass', { turn: 0 }); },
+    beginNight: startNight,
+
+    showGhost: function () { go('ghostWrite', { turn: ui.turn }); },
+    ghostClear: function () { padStrokes = []; render(); },
+    ghostSend: function () {
+      var input = document.getElementById('ghostText');
+      ghostDone(input ? input.value : padStrokes);
+    },
+    ghostSkip: function () { ghostDone(null); },
+    spiritDone: function () { go('nightPick', { turn: ui.turn }); },
 
     select: function (d) { ui.sel = parseSel(d.id); render(); },
     rankTap: function (d) {
@@ -673,7 +756,10 @@
       render();
     },
 
-    showNight: function () { go('nightPick', { turn: ui.turn }); },
+    showNight: function () {
+      if (M.ghostsWrite(G)) go('spirits', { turn: ui.turn, until: Date.now() + SPIRIT_MS });
+      else go('nightPick', { turn: ui.turn });
+    },
     nightConfirm: function () {
       var id = M.turnOrder(G)[ui.turn];
       var picks = G.settings.rank ? (ui.rank || []) : (ui.sel === undefined ? [] : [ui.sel]);
@@ -702,12 +788,80 @@
     finishDay: function (d) { finishDay(d.id === 'none' ? null : Number(d.id)); },
     afterDay: function () {
       if (G.winner) go('over');
-      else go('nightPass', { turn: 0 });
+      else startNight();
     },
 
     again: function () { endGame(); go('setup'); },
     endToHome: function () { endGame(); go('home'); }
   };
+
+  var SPIRIT_MS = 8000; // how long every living player waits on the "listening" screen
+  var padStrokes = [];  // the drawing a ghost is making; never saved
+
+  /* A night opens with the dead writing, if this game has a medium and anyone has died. */
+  function startNight() {
+    padStrokes = [];
+    if (M.ghostsWrite(G)) go('ghostPass', { turn: 0 });
+    else go('nightPass', { turn: 0 });
+  }
+
+  function ghostDone(message) {
+    var dead = M.ghosts(G);
+    M.sendSpirit(G, dead[ui.turn], message);
+    padStrokes = [];
+    if (ui.turn + 1 < dead.length) go('ghostPass', { turn: ui.turn + 1 });
+    else go('nightPass', { turn: 0 });
+  }
+
+  /* The drawing pad: records strokes as points from 0 to 1 and shows them as they are drawn. */
+  function bindPad() {
+    var pad = document.getElementById('pad');
+    var size = pad.clientWidth;
+    var scale = window.devicePixelRatio || 1;
+    pad.width = pad.height = Math.round(size * scale);
+    var ctx = pad.getContext('2d');
+    ctx.lineWidth = 5 * scale;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = getComputedStyle(pad).color;
+    function at(e) {
+      var r = pad.getBoundingClientRect();
+      return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+    }
+    function seg(a, b) {
+      ctx.beginPath();
+      ctx.moveTo(a[0] * pad.width, a[1] * pad.height);
+      ctx.lineTo(b[0] * pad.width, b[1] * pad.height);
+      ctx.stroke();
+    }
+    padStrokes.forEach(function (st) { for (var i = 0; i < st.length; i++) seg(st[Math.max(0, i - 1)], st[i]); });
+    var cur = null;
+    var points = padStrokes.reduce(function (n, st) { return n + st.length; }, 0);
+    pad.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      cur = [at(e)];
+      padStrokes.push(cur);
+      seg(cur[0], cur[0]);
+    });
+    pad.addEventListener('pointermove', function (e) {
+      if (!cur || points > 4000) return;
+      var pt = at(e);
+      seg(cur[cur.length - 1], pt);
+      cur.push(pt);
+      points++;
+    });
+    function end() { cur = null; }
+    pad.addEventListener('pointerup', end);
+    pad.addEventListener('pointercancel', end);
+  }
+
+  function tickSpirit() {
+    var go = document.getElementById('spiritGo');
+    if (!go) return;
+    var left = Math.ceil(((ui.until || 0) - Date.now()) / 1000);
+    if (left > 0) { go.disabled = true; go.textContent = 'Listen… ' + left; }
+    else { go.disabled = false; go.textContent = 'Continue'; }
+  }
 
   function finishDay(id) {
     M.resolveDay(G, id);
@@ -775,6 +929,8 @@
     persistGame();
 
     if (ui.screen === 'reveal') bindHold();
+    if (ui.screen === 'ghostWrite' && document.getElementById('pad')) bindPad();
+    if (ui.screen === 'spirits') { tickSpirit(); timerHandle = setInterval(tickSpirit, 250); }
     if (ui.screen === 'day' && ui.timerEnd) { tick(); timerHandle = setInterval(tick, 250); }
   }
 
@@ -816,11 +972,12 @@
     if (el.dataset.set) {
       var key = el.dataset.set;
       if (el.type === 'checkbox') prefs.settings[key] = el.checked;
-      else prefs.settings[key] = key === 'timer' ? Number(el.value) : el.value;
+      else prefs.settings[key] = (key === 'timer' || key === 'ghostClarity') ? Number(el.value) : el.value;
       savePrefs();
     } else if (el.dataset.pref) {
       prefs[el.dataset.pref] = el.checked;
       savePrefs();
+      render();
     }
   });
 

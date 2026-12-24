@@ -30,6 +30,7 @@
   --doctor: #a5cdb0;
   --detective: #a9c3e2;
   --villager: #d6c8a4;
+  --medium: #c9b3e6;
   --radius: 2px;
   --serif: 'Playfair Display', 'Bodoni 72', Didot, 'Bodoni MT', Georgia, 'Times New Roman', serif;
   --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -52,6 +53,7 @@ body[data-skin="noir"][data-theme="day"] {
   --doctor: #2c6b47;
   --detective: #2a5a8f;
   --villager: #6b5a35;
+  --medium: #5b3f8c;
 }
 
 /* ---------- Case file: manila folder, typewriter, rubber stamps ---------- */
@@ -68,6 +70,7 @@ body[data-skin="file"] {
   --doctor: #2a6340;
   --detective: #254a80;
   --villager: #5c4a1e;
+  --medium: #5a3a7a;
   --radius: 3px;
   --serif: 'Special Elite', 'Courier Prime', 'Courier New', Courier, monospace;
   --sans: 'Special Elite', 'Courier Prime', 'Courier New', Courier, monospace;
@@ -85,6 +88,7 @@ body[data-skin="file"][data-theme="night"] {
   --doctor: #8fcba4;
   --detective: #9bbcec;
   --villager: #dcc48e;
+  --medium: #c8aee8;
 }
 
 * { box-sizing: border-box; }
@@ -223,6 +227,7 @@ select {
 .role-doctor { color: var(--doctor); }
 .role-detective { color: var(--detective); }
 .role-villager { color: var(--villager); }
+.role-medium { color: var(--medium); }
 
 /* Pick-a-name lists */
 .choices { display: flex; flex-direction: column; gap: 8px; }
@@ -321,3 +326,11 @@ body[data-skin="file"] .timer { font-weight: 400; }
 .story { font-family: var(--serif); font-size: 1.25rem; line-height: 1.45; font-style: italic; margin: 0; padding: 4px 0 4px 14px; border-left: 3px solid var(--danger); }
 .story + .story { margin-top: 4px; }
 body[data-skin="file"] .story { font-style: normal; font-size: 1.1rem; }
+
+/* ---------- The medium and the dead ---------- */
+.pad { width: 100%; aspect-ratio: 1; display: block; touch-action: none; background: var(--panel); border: 1px dashed var(--muted); border-radius: var(--radius); cursor: crosshair; }
+.ghost-input { flex: none; width: 100%; font: inherit; font-size: 1.2rem; padding: 14px; text-transform: uppercase; letter-spacing: .08em; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); }
+.spirit-text { font-family: ui-monospace, 'Courier New', monospace; font-size: 1.6rem; letter-spacing: .2em; line-height: 1.6; text-align: center; overflow-wrap: anywhere; white-space: pre-wrap; }
+.spirit-draw { width: 100%; max-width: 280px; display: block; margin: 0 auto; fill: currentColor; }
+.row { display: flex; gap: 8px; }
+.row .btn { flex: 1; }
