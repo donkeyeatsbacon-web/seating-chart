@@ -4,6 +4,7 @@
 
   var Store = window.MafiaStore;
   var M = window.MafiaModes.classic;
+  var N = window.MafiaNarratives;
   var app = document.getElementById('app');
 
   /* ---------- state ---------- */
@@ -126,6 +127,26 @@
     }).join('') + '</div>';
   }
 
+  /* A line of narration for the mayor to read aloud. Each moment (slot) keeps the
+     line it was given, and a line is not used again in the same game until every
+     other line of its kind has been used. */
+  function story(kind, slot, id) {
+    var st = G.story || (G.story = { used: {}, at: {} });
+    var key = kind + ':' + slot;
+    if (st.at[key] === undefined) {
+      var used = st.used[kind] || (st.used[kind] = []);
+      if (used.length >= N[kind].length) used.length = 0;
+      var free = [];
+      for (var i = 0; i < N[kind].length; i++) if (used.indexOf(i) === -1) free.push(i);
+      var pick = free[M.randInt(free.length)];
+      used.push(pick);
+      st.at[key] = pick;
+    }
+    var text = esc(N[kind][st.at[key]]);
+    if (id !== undefined && id !== null) text = text.split('{name}').join(nm(id));
+    return '<p class="story">' + text + '</p>';
+  }
+
   function ensureCounts() {
     var n = prefs.names.length;
     if (!prefs.counts || prefs.countsFor !== n || M.validateCounts(n, prefs.counts)) {
@@ -192,7 +213,7 @@
       '<li><strong>Villagers</strong> pick who they suspect. It does not change the game, but it keeps every turn looking the same.</li>' +
       '<li>The mayor can switch to one pick each instead of three. Then the most-picked name among the mafia dies, and a tie goes to the mafia member who played last.</li></ul>' +
       '<h2>Day</h2><ul>' +
-      '<li>The mayor announces who died in the night.</li>' +
+      '<li>The mayor announces who died in the night. The app gives the mayor a short piece of story to read aloud at each step.</li>' +
       '<li>Everyone still alive discusses, then votes to eliminate one player.</li>' +
       '<li>Dead players stay silent and do not vote. A dead mayor keeps running the game.</li></ul>' +
       '<h2>Winning</h2><ul>' +
@@ -322,7 +343,7 @@
       '</button>' +
       btn('Press this button once you know your role', 'revealDone', 'primary', 'id="revealDone" disabled') +
       '<p class="center muted">Then pass the device to <strong>' +
-        esc(G.players[(ui.turn + 1) % G.players.length].name) + '</strong>.</p>';
+        esc(ui.turn + 1 < G.players.length ? G.players[ui.turn + 1].name : mayor().name + ', the mayor') + '</strong>.</p>';
   };
 
   screens.nightPass = function () {
@@ -404,14 +425,21 @@
   };
 
   screens.mayorPass = function () {
-    var label = ui.next === 'morning' ? 'Night ' + G.morning.round + ' is over' : 'Voting is over';
-    var note = ui.next === 'morning' ? 'The mayor reads out what happened in the night.' : 'The mayor reads out the result of the vote.';
+    var label = ui.next === 'opening' ? 'Everyone knows their role' : ui.next === 'morning' ? 'Night ' + G.morning.round + ' is over' : 'Voting is over';
+    var note = ui.next === 'opening' ? 'The mayor sets the scene before the first night.' : ui.next === 'morning' ? 'The mayor reads out what happened in the night.' : 'The mayor reads out the result of the vote.';
     return passScreen(label, '★', 'Hand the device to the mayor', mayor().name, note, 'mayorReady');
+  };
+
+  screens.opening = function () {
+    return bar('Before night 1') + '<h3>Mayor, read this aloud</h3>' +
+      story('opening', 0) + story('nightfall', 1) +
+      '<div class="grow"></div>' + btn('Begin night 1', 'beginNight', 'primary');
   };
 
   screens.morning = function () {
     var m = G.morning;
-    var html = bar('Morning ' + m.round) + '<h3>Mayor, read this aloud</h3>';
+    var html = bar('Morning ' + m.round) + '<h3>Mayor, read this aloud</h3>' +
+      story(m.killed === null ? 'quiet' : 'death', m.round, m.killed);
     if (m.killed === null) {
       html += '<div class="panel result"><div class="glyph" aria-hidden="true">☀️</div><div class="big">Nobody died last night</div>' +
         (G.settings.hiddenEnd ? '<p>Either the mafia were stopped, or there are no mafia left.</p>' : '') + '</div>';
@@ -437,7 +465,7 @@
     var dayNo = G.morning ? G.morning.round : G.round;
     var alive = M.turnOrder(G).length;
     var quiet = G.settings.hiddenEnd && G.morning && G.morning.killed === null;
-    var html = bar('Day ' + dayNo) + '<h1>Discuss</h1>' +
+    var html = bar('Day ' + dayNo) + '<h3>Mayor, read this aloud</h3>' + story('discuss', dayNo) + '<h1>Discuss</h1>' +
       '<p>' + alive + ' players are alive. Talk it over, then vote to eliminate one player.</p>' +
       (quiet ? '<div class="panel stack"><p><strong>Nobody died last night.</strong> Are the mafia all gone?</p>' +
         '<p class="small">If they are, ending the day without a vote wins the game for the town, and voting anyone out loses it. ' +
@@ -451,7 +479,8 @@
       ? 'Voting is secret: the device goes round and each living player picks a name.'
       : 'Voting is a show of hands. The mayor counts and enters the result.') +
       ' On a tie, ' + (G.settings.tie === 'mayor' ? 'the mayor decides.' : 'nobody is eliminated.') + '</p>' +
-      '<div class="grow"></div>' + btn('Call the vote', 'callVote', 'primary') +
+      '<div class="grow"></div><h3>When the talk is done, read this aloud</h3>' + story('vote', dayNo) +
+      btn('Call the vote', 'callVote', 'primary') +
       (quiet ? btn('End the day without a vote', 'restDay') : '');
     return html;
   };
@@ -503,14 +532,16 @@
   };
 
   screens.dayResult = function () {
-    var html = bar('Day ' + (G.round - 1) + ' ends') + '<h3>Mayor, read this aloud</h3><div class="pass">';
+    var html = bar('Day ' + (G.round - 1) + ' ends') + '<h3>Mayor, read this aloud</h3>' +
+      story(ui.out === null ? 'spared' : 'out', G.round - 1, ui.out) + '<div class="pass">';
     if (ui.out === null) {
       html += '<div class="panel result"><div class="glyph" aria-hidden="true">🤝</div><div class="big">Nobody was eliminated</div></div>';
     } else {
       html += '<div class="panel result"><div class="glyph" aria-hidden="true">⚖️</div><div class="big">' + nm(ui.out) + ' was voted out</div><div class="stamp">Voted out</div>' +
         (G.settings.revealOnDeath ? '<p>' + nm(ui.out) + ' was <strong class="role-' + P(ui.out).role + '">' + esc(article(role(ui.out).name)) + '</strong>.</p>' : '') + '</div>';
     }
-    html += '</div>' + btn(G.winner ? 'See how the game ended' : 'Begin night ' + G.round, 'afterDay', 'primary');
+    html += '</div>' + (G.winner ? '' : '<h3>Then read this aloud</h3>' + story('nightfall', G.round)) +
+      btn(G.winner ? 'See how the game ended' : 'Begin night ' + G.round, 'afterDay', 'primary');
     return html;
   };
 
@@ -523,6 +554,8 @@
       : 'Every mafia member has been eliminated.';
     return '<div class="hero"><div class="tag">Game over</div><h1 class="' + (town ? 'role-doctor' : 'role-mafia') + '">' +
       title + '</h1><div class="stamp">Case closed</div></div>' +
+      '<h3>Mayor, read this aloud</h3>' +
+      story(G.winner === 'nobody' ? 'townLoses' : !town ? 'mafiaWins' : G.settings.hiddenEnd ? 'townWins' : 'townWinsOpen', 'end') +
       '<p class="center muted">' + why + '</p>' +
       '<div class="panel"><table class="roster">' + G.players.map(function (p) {
         return '<tr class="' + (p.alive ? '' : 'dead') + '"><td>' + esc(p.name) + (p.id === G.mayorId ? ' ★' : '') +
@@ -625,8 +658,9 @@
     showReveal: function () { go('reveal', { turn: ui.turn }); },
     revealDone: function () {
       if (ui.turn + 1 < G.players.length) go('revealPass', { turn: ui.turn + 1 });
-      else go('nightPass', { turn: 0 });
+      else go('mayorPass', { next: 'opening' });
     },
+    beginNight: function () { go('nightPass', { turn: 0 }); },
 
     select: function (d) { ui.sel = parseSel(d.id); render(); },
     rankTap: function (d) {

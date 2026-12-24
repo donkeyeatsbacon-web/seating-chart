@@ -287,7 +287,7 @@ body[data-skin="noir"] .choice.on { box-shadow: none; background: var(--accent);
 body[data-skin="noir"] .choice.on .mark { color: var(--accent-text); }
 body[data-skin="noir"] .tally .fill { background: var(--danger); }
 body[data-skin="noir"] .chip { border-radius: 0; background: transparent; }
-body[data-skin="noir"] .chip.star::before, body[data-skin="noir"] .icon.mayor.on { color: inherit; }
+body[data-skin="noir"] .chip.star::before { color: inherit; }
 
 /* ---------- Case file details ---------- */
 body[data-skin="file"] { font-size: 17px; }
@@ -316,3 +316,8 @@ body[data-skin="file"] .choice.on .mark { color: var(--accent-text); }
 body[data-skin="file"] .tally .fill { background: var(--danger); }
 body[data-skin="file"] .chip { border-radius: 2px; }
 body[data-skin="file"] .timer { font-weight: 400; }
+
+/* ---------- Narration the mayor reads aloud ---------- */
+.story { font-family: var(--serif); font-size: 1.25rem; line-height: 1.45; font-style: italic; margin: 0; padding: 4px 0 4px 14px; border-left: 3px solid var(--danger); }
+.story + .story { margin-top: 4px; }
+body[data-skin="file"] .story { font-style: normal; font-size: 1.1rem; }
