@@ -1,0 +1,7 @@
+Fonts in this folder, downloaded from Google Fonts on 2026-12-23 (Latin subset):
+
+playfair-display.woff2  Playfair Display, by Claus Eggers Sorensen
+special-elite.woff2     Special Elite, by Astigmatic
+
+Check each font's page on fonts.google.com for its licence text
+(SIL Open Font Licence 1.1 for Playfair Display; Apache Licence 2.0 for Special Elite).

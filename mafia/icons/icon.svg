@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#14121a"/>
+  <circle cx="256" cy="256" r="176" fill="none" stroke="#d9a441" stroke-width="10"/>
+  <text x="256" y="336" text-anchor="middle" font-family="Georgia, 'DejaVu Serif', serif" font-weight="700" font-size="240" fill="#d9a441">M</text>
+</svg>

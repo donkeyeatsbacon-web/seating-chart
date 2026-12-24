@@ -1,0 +1,806 @@
+/* Screens and flow. The game rules live in js/modes/*.js. */
+(function () {
+  'use strict';
+
+  var Store = window.MafiaStore;
+  var M = window.MafiaModes.classic;
+  var app = document.getElementById('app');
+
+  /* ---------- state ---------- */
+
+  var prefs = loadPrefs();
+  var G = null;                 // the game in progress
+  var ui = { screen: 'home' };  // which screen, and what is selected on it
+  var saved = Store.load('game');
+  var timerHandle = null;
+  var lastScreen = null;
+
+  function loadPrefs() {
+    var p = Store.load('prefs') || {};
+    var settings = {};
+    var k;
+    for (k in M.DEFAULT_SETTINGS) settings[k] = M.DEFAULT_SETTINGS[k];
+    for (k in (p.settings || {})) if (k in settings) settings[k] = p.settings[k];
+    // Role reveal became opt-in: switch it off once for setups saved before that.
+    if ((p.v || 1) < 2) settings.revealOnDeath = false;
+    return {
+      v: 2,
+      names: Array.isArray(p.names) ? p.names : [],
+      mayor: p.mayor || 0,
+      countsMode: p.countsMode === 'random' ? 'random' : 'manual',
+      counts: p.counts || null,
+      countsFor: p.countsFor || 0,
+      showRandom: p.showRandom !== false,
+      skin: p.skin === 'file' ? 'file' : 'noir',
+      settings: settings
+    };
+  }
+
+  function savePrefs() { Store.save('prefs', prefs); }
+
+  function persistGame() {
+    if (G) Store.save('game', { G: G, ui: ui.screen === 'confirm' ? ui.back : ui });
+  }
+
+  /* ---------- installing as an app ---------- */
+
+  var installEvt = null; // the browser's own install prompt, when it offers one
+
+  function isInstalled() {
+    return navigator.standalone === true ||
+      !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  }
+  function canInstall() {
+    return /^https?:$/.test(location.protocol) && !isInstalled();
+  }
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    installEvt = e;
+  });
+  window.addEventListener('appinstalled', function () {
+    installEvt = null;
+    if (ui.screen === 'home' || ui.screen === 'installHelp') go('home');
+  });
+
+  /* ---------- helpers ---------- */
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function P(id) { return G.players[id]; }
+  function nm(id) { return esc(P(id).name); }
+  function mayor() { return P(G.mayorId); }
+  function role(id) { return M.ROLES[P(id).role]; }
+  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function article(roleName) { return roleName === 'Mafia' ? 'Mafia' : 'a ' + roleName; }
+
+  function countsLine() {
+    if (!G.settings.showCounts) return 'The number of mafia, doctors and detectives is hidden in this game.';
+    var c = G.counts;
+    var v = G.players.length - c.mafia - c.doctor - c.detective;
+    return 'In this game: ' + c.mafia + ' mafia, ' + plural(c.doctor, 'doctor') + ', ' +
+      plural(c.detective, 'detective') + ', ' + plural(v, 'villager') + '.';
+  }
+
+  function bar(label) {
+    return '<div class="bar"><span class="phase">' + esc(label) + '</span>' +
+      '<button class="link" data-act="quit">Quit game</button></div>';
+  }
+
+  function btn(label, act, cls, attrs) {
+    return '<button class="btn ' + (cls || '') + '" data-act="' + act + '" ' + (attrs || '') + '>' + label + '</button>';
+  }
+
+  function passScreen(label, glyph, to, name, note, act) {
+    return bar(label) +
+      '<div class="pass">' +
+        '<div class="glyph" aria-hidden="true">' + glyph + '</div>' +
+        '<div class="to">' + esc(to) + '</div>' +
+        '<div class="who">' + esc(name) + '</div>' +
+        (note ? '<p class="muted">' + note + '</p>' : '') +
+      '</div>' +
+      btn('I am ' + esc(name), act, 'primary');
+  }
+
+  function choiceList(ids, sel, extra) {
+    var html = '<div class="choices">';
+    ids.forEach(function (id) {
+      html += '<button class="choice' + (sel === id ? ' on' : '') + '" data-act="select" data-id="' + id + '" aria-pressed="' + (sel === id) + '">' +
+        '<span>' + nm(id) + '</span><span class="mark" aria-hidden="true">●</span></button>';
+    });
+    if (extra) {
+      html += '<button class="choice' + (sel === 'none' ? ' on' : '') + '" data-act="select" data-id="none" aria-pressed="' + (sel === 'none') + '">' +
+        '<span>' + esc(extra) + '</span><span class="mark" aria-hidden="true">●</span></button>';
+    }
+    return html + '</div>';
+  }
+
+  function tallyBars(list) {
+    var max = list.length ? list[0].votes : 1;
+    return '<div class="tally">' + list.map(function (x) {
+      return '<div class="line"><span>' + nm(x.id) + '</span>' +
+        '<div class="track"><div class="fill" style="width:' + Math.round(100 * x.votes / max) + '%"></div></div>' +
+        '<span class="n">' + x.votes + '</span></div>';
+    }).join('') + '</div>';
+  }
+
+  function ensureCounts() {
+    var n = prefs.names.length;
+    if (!prefs.counts || prefs.countsFor !== n || M.validateCounts(n, prefs.counts)) {
+      prefs.counts = M.suggestCounts(n);
+      prefs.countsFor = n;
+    }
+  }
+
+  /* ---------- screens ---------- */
+
+  var THEME = {
+    nightPass: 'night', nightPick: 'night', nightAck: 'night',
+    mayorPass: 'day', morning: 'day', day: 'day', voteOpen: 'day', votePass: 'day',
+    votePick: 'day', voteTotals: 'day', dayResult: 'day'
+  };
+
+  var screens = {};
+
+  screens.home = function () {
+    var html = '<div class="hero"><h1>Mafia</h1><div class="tag">Pass and play</div></div>' +
+      '<p class="center muted">One device, passed around the table. Nobody closes their eyes.</p>';
+    if (saved && saved.G && !saved.G.winner) {
+      html += btn('Resume the game in progress', 'resume', 'primary');
+    }
+    html += '<div><h3>Game modes</h3><div class="stack">' +
+      '<button class="btn mode' + (saved && saved.G && !saved.G.winner ? '' : ' primary') + '" data-act="newGame">' +
+        '<strong>' + esc(M.title) + '</strong><span>' + esc(M.summary) + '</span></button>' +
+      '<button class="btn mode" disabled><strong>More modes</strong><span>Coming later.</span></button>' +
+      '</div></div>' +
+      '<div class="grow"></div>';
+    if (canInstall()) {
+      html += '<p class="center small muted">Play here in your browser, or install the app on this device to play offline.</p>' +
+        btn('Install the web app', 'install');
+    }
+    return html + btn('How to play', 'howto');
+  };
+
+  screens.installHelp = function () {
+    return '<h1>Install the web app</h1><div class="howto stack">' +
+      '<p>Installing puts Mafia on your home screen. It opens full screen and works without the internet.</p>' +
+      '<h2>iPhone or iPad</h2><ul><li>Open this page in Safari.</li><li>Tap the Share button, then <strong>Add to Home Screen</strong>.</li></ul>' +
+      '<h2>Android</h2><ul><li>Open the browser menu (⋮).</li><li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li></ul>' +
+      '<h2>Computer</h2><ul><li>In Chrome or Edge, click the install icon at the right of the address bar, or open the menu and choose <strong>Install</strong>.</li></ul>' +
+      '</div><div class="grow"></div>' + btn('Back', 'home', 'primary');
+  };
+
+  /* Asked in the page itself, because some browsers and installed apps block pop-up dialogs. */
+  screens.confirm = function () {
+    return '<div class="pass"><h1>' + esc(ui.msg) + '</h1></div>' +
+      btn(esc(ui.yesLabel), ui.yes, 'danger') + btn('Cancel', 'confirmNo', 'primary');
+  };
+
+  screens.howto = function () {
+    return '<h1>How to play</h1><div class="howto stack">' +
+      '<p>The <strong>mafia</strong> are a hidden few who know each other. Everyone else is the <strong>town</strong>.</p>' +
+      '<h2>Using this app</h2><ul>' +
+      '<li>One player is the <strong>mayor</strong>. The mayor reads the app aloud, runs the discussion and counts the votes. The mayor is dealt a role like everyone else.</li>' +
+      '<li>When the screen says to pass the device, hand it over without looking.</li>' +
+      '<li>At night every living player takes a turn and picks names in the same way, so nobody can tell who has a special role.</li></ul>' +
+      '<h2>Roles</h2><ul>' +
+      '<li><strong>Mafia</strong> each rank three townspeople to kill: 3 points for a first choice, 2 for a second, 1 for a third. The highest total dies. If the top is tied, nobody dies.</li>' +
+      '<li><strong>Doctors</strong> each protect one player per night: their first pick. A doctor cannot protect themselves or another doctor.</li>' +
+      '<li><strong>Detectives</strong> each investigate one player per night, their first pick, and learn whether that player is mafia.</li>' +
+      '<li><strong>Villagers</strong> pick who they suspect. It does not change the game, but it keeps every turn looking the same.</li>' +
+      '<li>The mayor can switch to one pick each instead of three. Then the most-picked name among the mafia dies, and a tie goes to the mafia member who played last.</li></ul>' +
+      '<h2>Day</h2><ul>' +
+      '<li>The mayor announces who died in the night.</li>' +
+      '<li>Everyone still alive discusses, then votes to eliminate one player.</li>' +
+      '<li>Dead players stay silent and do not vote. A dead mayor keeps running the game.</li></ul>' +
+      '<h2>Winning</h2><ul>' +
+      '<li>The <strong>mafia</strong> win when they equal or outnumber the town.</li>' +
+      '<li>The app does not say when the last mafia member is out. The game carries on, and nobody dies at night.</li>' +
+      '<li>After any night with no death, the town must decide: were the mafia stopped, or are they all gone? The town may vote someone out as usual, or end the day without a vote.</li>' +
+      '<li>The <strong>town</strong> wins by ending a day without voting anyone out once the mafia are all gone.</li>' +
+      '<li>If the town votes someone out when no mafia are left, the <strong>town loses</strong>.</li>' +
+      '<li>The mayor can turn this off. Then the town wins as soon as every mafia member is out.</li></ul>' +
+      '</div><div class="grow"></div>' + btn('Back', 'home', 'primary');
+  };
+
+  screens.players = function () {
+    var n = prefs.names.length;
+    var html = '<div class="bar"><span class="phase">' + esc(M.title) + '</span><button class="link" data-act="home">Back</button></div>' +
+      '<h1>Who is playing?</h1>' +
+      '<p class="muted">Add everyone in seating order, then choose the mayor. ' + M.MIN_PLAYERS + ' to ' + M.MAX_PLAYERS + ' players.</p>' +
+      '<form class="add" id="addForm" autocomplete="off">' +
+        '<input type="text" id="addName" maxlength="16" placeholder="Name" aria-label="Player name" enterkeyhint="done"' + (n >= M.MAX_PLAYERS ? ' disabled' : '') + '>' +
+        '<button class="btn primary" type="submit"' + (n >= M.MAX_PLAYERS ? ' disabled' : '') + '>Add</button>' +
+      '</form>';
+    if (ui.error) html += '<p class="warn" role="alert">' + esc(ui.error) + '</p>';
+    html += '<ol class="people">';
+    prefs.names.forEach(function (name, i) {
+      var isMayor = i === prefs.mayor;
+      html += '<li><span class="num">' + (i + 1) + '</span><span class="name">' + esc(name) + '</span>' +
+        '<button class="icon mayor' + (isMayor ? ' on' : '') + '" data-act="setMayor" data-i="' + i + '" aria-pressed="' + isMayor + '">' + (isMayor ? '★ Mayor' : 'Mayor') + '</button>' +
+        '<button class="icon" data-act="moveUp" data-i="' + i + '" aria-label="Move ' + esc(name) + ' up"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button class="icon" data-act="moveDown" data-i="' + i + '" aria-label="Move ' + esc(name) + ' down"' + (i === n - 1 ? ' disabled' : '') + '>↓</button>' +
+        '<button class="icon" data-act="removeName" data-i="' + i + '" aria-label="Remove ' + esc(name) + '">✕</button></li>';
+    });
+    html += '</ol><div class="grow"></div><div class="sticky">' +
+      btn(n < M.MIN_PLAYERS ? 'Add ' + (M.MIN_PLAYERS - n) + ' more to continue' : 'Next: set up the game (' + n + ' players)',
+        'toSetup', 'primary', n < M.MIN_PLAYERS ? 'disabled' : '') + '</div>';
+    return html;
+  };
+
+  screens.setup = function () {
+    ensureCounts();
+    var n = prefs.names.length;
+    var s = prefs.settings;
+    var manual = prefs.countsMode === 'manual';
+    var html = '<div class="bar"><span class="phase">' + n + ' players · Mayor: ' + esc(prefs.names[prefs.mayor]) + '</span>' +
+      '<button class="link" data-act="toPlayers">Back</button></div>' +
+      '<h1>Set up the game</h1>' +
+      '<div><h3>Look</h3><div class="seg" role="group" aria-label="Look of the app">' +
+        '<button class="' + (prefs.skin === 'noir' ? 'on' : '') + '" data-act="skin" data-v="noir" aria-pressed="' + (prefs.skin === 'noir') + '">Film noir</button>' +
+        '<button class="' + (prefs.skin === 'file' ? 'on' : '') + '" data-act="skin" data-v="file" aria-pressed="' + (prefs.skin === 'file') + '">Case file</button>' +
+      '</div></div>' +
+      '<div><h3>Roles</h3><div class="seg" role="group" aria-label="How to choose role counts">' +
+        '<button class="' + (manual ? 'on' : '') + '" data-act="countsMode" data-v="manual" aria-pressed="' + manual + '">Mayor chooses</button>' +
+        '<button class="' + (manual ? '' : 'on') + '" data-act="countsMode" data-v="random" aria-pressed="' + !manual + '">Randomize</button>' +
+      '</div></div>';
+
+    if (manual) {
+      var c = prefs.counts;
+      var err = M.validateCounts(n, c);
+      var villagers = n - c.mafia - c.doctor - c.detective;
+      html += '<div class="panel">';
+      [['mafia', 'Mafia'], ['doctor', 'Doctors'], ['detective', 'Detectives']].forEach(function (r) {
+        html += '<div class="stepper"><span class="role-' + r[0] + '"><strong>' + r[1] + '</strong></span><span class="ctl">' +
+          '<button class="icon" data-act="step" data-role="' + r[0] + '" data-d="-1" aria-label="Fewer ' + r[1] + '">−</button>' +
+          '<span class="val">' + c[r[0]] + '</span>' +
+          '<button class="icon" data-act="step" data-role="' + r[0] + '" data-d="1" aria-label="More ' + r[1] + '">+</button></span></div>';
+      });
+      html += '<p class="small muted">' + (err ? '' : 'The other ' + plural(villagers, 'player') + ' will be ' + (villagers === 1 ? 'a villager' : 'villagers') + '.') + '</p>' +
+        (err ? '<p class="warn" role="alert">' + esc(err) + '</p>' : '') + '</div>';
+    } else {
+      var cap = M.thirdCap(n);
+      html += '<div class="panel stack"><p>The app picks the counts when the game starts. With ' + n + ' players: 1 to ' + cap +
+        ' mafia, 0 to ' + cap + ' doctors and 0 to ' + cap + ' detectives.</p>' +
+        '<label class="opt"><span class="lbl">Tell everyone the counts<small>Off keeps them hidden until the game ends.</small></span>' +
+        '<input type="checkbox" data-pref="showRandom"' + (prefs.showRandom ? ' checked' : '') + '></label></div>';
+    }
+
+    function check(key, label, hint) {
+      return '<label class="opt"><span class="lbl">' + label + '<small>' + hint + '</small></span>' +
+        '<input type="checkbox" data-set="' + key + '"' + (s[key] ? ' checked' : '') + '></label>';
+    }
+    function select(key, label, hint, options) {
+      return '<label class="opt"><span class="lbl">' + label + '<small>' + hint + '</small></span><select data-set="' + key + '">' +
+        options.map(function (o) {
+          return '<option value="' + o[0] + '"' + (String(s[key]) === String(o[0]) ? ' selected' : '') + '>' + o[1] + '</option>';
+        }).join('') + '</select></label>';
+    }
+    html += '<div><h3>Rules</h3><div class="panel">' +
+      check('rank', 'Three ranked picks', 'At night everyone ranks three names. The mafia\'s rankings are added up, and a tie kills nobody. Off: one pick each.') +
+      check('hiddenEnd', 'Hidden ending', 'The game does not say when the mafia are gone. Voting out a townsperson after that loses the game.') +
+      check('secretVote', 'Secret voting', 'Pass the device to vote instead of a show of hands.') +
+      check('tally', 'Town suspicion tally', 'Each morning, show who the villagers suspected.') +
+      check('repeatProtect', 'Doctor may repeat', 'Allow protecting the same player two nights running.') +
+      select('tie', 'Tied vote', 'What happens when the vote is tied.', [['none', 'Nobody is out'], ['mayor', 'Mayor decides']]) +
+      select('timer', 'Discussion timer', 'Counts down during the day.', [[0, 'Off'], [2, '2 minutes'], [3, '3 minutes'], [5, '5 minutes']]) +
+      check('revealOnDeath', 'Special: reveal role on death', 'Show what a dead player was. This can give away when the mafia are gone.') +
+      '</div></div>' +
+      '<div class="sticky">' + btn('Deal the roles', 'start', 'primary', manual && M.validateCounts(n, prefs.counts) ? 'disabled' : '') + '</div>';
+    return html;
+  };
+
+  screens.revealPass = function () {
+    var p = G.players[ui.turn];
+    var note = ui.turn === 0 ? 'Roles have been dealt. ' + esc(countsLine()) + ' Each player looks at their role in private.' : 'Look at your role in private.';
+    return passScreen('Roles · ' + (ui.turn + 1) + ' of ' + G.players.length, '🎴', 'Pass the device to', p.name, note, 'showReveal');
+  };
+
+  screens.reveal = function () {
+    var p = G.players[ui.turn];
+    var r = M.ROLES[p.role];
+    var mates = M.teammates(G, p.id);
+    var extra = '';
+    if (p.role === 'mafia') {
+      extra = mates.length ? 'Your fellow mafia: <strong>' + mates.map(nm).join(', ') + '</strong>' : 'You are the only mafia.';
+    } else if (p.role === 'doctor' && mates.length) {
+      extra = 'Other doctors: <strong>' + mates.map(nm).join(', ') + '</strong>';
+    }
+    var isMayor = p.id === G.mayorId;
+    return bar('Roles · ' + (ui.turn + 1) + ' of ' + G.players.length) +
+      '<h2>' + esc(p.name) + ', this is for your eyes only</h2>' +
+      '<button class="hold" id="hold" aria-label="Press and hold to see your role">' +
+        '<span class="front"><span class="big">Press and hold</span><br><span class="muted">Your role shows while you hold. Let go to hide it.</span></span>' +
+        '<span class="secret"><span class="muted">You are</span>' +
+          '<span class="role-name role-' + p.role + '">' + esc(r.name) + '</span>' +
+          '<span>' + esc(r.blurb) + '</span>' +
+          (extra ? '<span>' + extra + '</span>' : '') +
+          (isMayor ? '<span class="muted">You are also the mayor.</span>' : '') +
+        '</span>' +
+      '</button>' +
+      btn('Press this button once you know your role', 'revealDone', 'primary', 'id="revealDone" disabled') +
+      '<p class="center muted">Then pass the device to <strong>' +
+        esc(G.players[(ui.turn + 1) % G.players.length].name) + '</strong>.</p>';
+  };
+
+  screens.nightPass = function () {
+    var order = M.turnOrder(G);
+    var p = P(order[ui.turn]);
+    var note = ui.turn === 0 ? 'Night ' + G.round + ' falls. Every living player takes a turn and picks ' + (G.settings.rank ? 'three names' : 'one name') + '.' : 'Take your night turn in private.';
+    return passScreen('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length, '🌙', 'Pass the device to', p.name, note, 'showNight');
+  };
+
+  screens.nightPick = function () {
+    var order = M.turnOrder(G);
+    var id = order[ui.turn];
+    var p = P(id);
+    var r = M.ROLES[p.role];
+    var targets = M.nightTargets(G, id);
+    var html = bar('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length) +
+      '<h2>' + esc(p.name) + ', you are <span class="role-' + p.role + '">' + esc(article(r.name)) + '</span></h2>' +
+      '<p>' + esc(G.settings.rank ? r.rankPrompt : r.prompt) + '</p>';
+    if (G.settings.rank) {
+      var need = M.picksNeeded(G, id);
+      var picked = ui.rank || [];
+      if (!need) {
+        return html + '<div class="panel">There is nobody you can choose tonight.</div><div class="grow"></div>' +
+          btn('Confirm', 'nightConfirm', 'primary');
+      }
+      html += '<p class="small muted">Tap ' + plural(need, 'name') + ' in order. Tap a name again to take it off.</p><div class="choices">';
+      targets.forEach(function (t) {
+        var place = picked.indexOf(t);
+        html += '<button class="choice' + (place !== -1 ? ' on' : '') + '" data-act="rankTap" data-id="' + t + '" aria-pressed="' + (place !== -1) + '">' +
+          '<span>' + nm(t) + '</span><span class="mark">' + (place !== -1 ? place + 1 : '') + '</span></button>';
+      });
+      return html + '</div><div class="grow"></div><div class="sticky">' +
+        btn(picked.length < need ? 'Pick ' + (need - picked.length) + ' more' : 'Confirm', 'nightConfirm', 'primary', picked.length === need ? '' : 'disabled') + '</div>';
+    }
+    if (p.role === 'mafia') {
+      var earlier = M.mafiaPicksSoFar(G);
+      if (earlier.length) {
+        html += '<div class="panel small">Tonight so far: ' + earlier.map(function (e) {
+          return '<strong>' + nm(e.by) + '</strong> chose <strong>' + nm(e.target) + '</strong>';
+        }).join('; ') + '.</div>';
+      }
+    }
+    if (!targets.length) {
+      html += '<div class="panel">There is nobody you can choose tonight.</div><div class="grow"></div>' +
+        btn('Confirm', 'nightConfirm', 'primary');
+    } else {
+      html += choiceList(targets, ui.sel) + '<div class="grow"></div><div class="sticky">' +
+        btn('Confirm', 'nightConfirm', 'primary', ui.sel === undefined ? 'disabled' : '') + '</div>';
+    }
+    return html;
+  };
+
+  screens.nightAck = function () {
+    var order = M.turnOrder(G);
+    var p = P(order[ui.turn]);
+    var a = ui.ack;
+    var first = a.picks.length ? a.picks[0] : null;
+    var rest = a.picks.slice(1);
+    var list = a.picks.map(function (t, i) { return (a.picks.length > 1 ? (i + 1) + '. ' : '') + nm(t); }).join('<br>');
+    var body;
+    if (first === null) {
+      body = '<div class="big">Nothing to do</div>';
+    } else if (p.role === 'detective') {
+      body = '<div class="big">' + nm(first) + ' is ' + (a.isMafia ? '<span class="role-mafia">Mafia</span>' : '<span class="role-doctor">not Mafia</span>') + '</div>';
+    } else if (p.role === 'mafia') {
+      body = '<div class="big">' + (rest.length ? 'Your ranking' : 'Your pick') + '<br>' + list + '</div><p class="muted">' +
+        (G.settings.rank ? 'The mafia\'s rankings are added up. The highest total dies; a tie kills nobody.' : 'The most-picked name among the mafia is the victim.') + '</p>';
+    } else if (p.role === 'doctor') {
+      body = '<div class="big">You are protecting ' + nm(first) + '</div>';
+    } else {
+      body = '<div class="big">You suspect<br>' + list + '</div>';
+    }
+    if (rest.length && (p.role === 'detective' || p.role === 'doctor')) {
+      body += '<p class="muted">Your other picks do nothing.</p>';
+    }
+    return bar('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length) +
+      '<div class="pass"><div class="panel result">' + body + '</div></div>' +
+      btn('Done. Hide and pass on', 'nightNext', 'primary');
+  };
+
+  screens.mayorPass = function () {
+    var label = ui.next === 'morning' ? 'Night ' + G.morning.round + ' is over' : 'Voting is over';
+    var note = ui.next === 'morning' ? 'The mayor reads out what happened in the night.' : 'The mayor reads out the result of the vote.';
+    return passScreen(label, '★', 'Hand the device to the mayor', mayor().name, note, 'mayorReady');
+  };
+
+  screens.morning = function () {
+    var m = G.morning;
+    var html = bar('Morning ' + m.round) + '<h3>Mayor, read this aloud</h3>';
+    if (m.killed === null) {
+      html += '<div class="panel result"><div class="glyph" aria-hidden="true">☀️</div><div class="big">Nobody died last night</div>' +
+        (G.settings.hiddenEnd ? '<p>Either the mafia were stopped, or there are no mafia left.</p>' : '') + '</div>';
+    } else {
+      html += '<div class="panel result"><div class="glyph" aria-hidden="true">🕯️</div><div class="big">' + nm(m.killed) + ' was killed in the night</div><div class="stamp">Deceased</div>' +
+        (G.settings.revealOnDeath ? '<p>' + nm(m.killed) + ' was <strong class="role-' + P(m.killed).role + '">' + esc(article(role(m.killed).name)) + '</strong>.</p>' : '') + '</div>';
+    }
+    if (G.settings.tally) {
+      html += '<div class="panel"><h3>Town suspicion' + (G.settings.rank ? ' (points)' : '') + '</h3>' +
+        (m.tally.length ? tallyBars(m.tally) : '<p class="muted">No villager picks last night.</p>') + '</div>';
+    }
+    html += '<div class="grow"></div>' + btn(G.winner ? 'See how the game ended' : 'Start day ' + m.round, 'afterMorning', 'primary');
+    return html;
+  };
+
+  function rosterChips() {
+    return '<div class="chips">' + G.players.map(function (p) {
+      return '<span class="chip' + (p.alive ? '' : ' dead') + (p.id === G.mayorId ? ' star' : '') + '">' + esc(p.name) + '</span>';
+    }).join('') + '</div>';
+  }
+
+  screens.day = function () {
+    var dayNo = G.morning ? G.morning.round : G.round;
+    var alive = M.turnOrder(G).length;
+    var quiet = G.settings.hiddenEnd && G.morning && G.morning.killed === null;
+    var html = bar('Day ' + dayNo) + '<h1>Discuss</h1>' +
+      '<p>' + alive + ' players are alive. Talk it over, then vote to eliminate one player.</p>' +
+      (quiet ? '<div class="panel stack"><p><strong>Nobody died last night.</strong> Are the mafia all gone?</p>' +
+        '<p class="small">If they are, ending the day without a vote wins the game for the town, and voting anyone out loses it. ' +
+        'If they are not, ending the day without a vote gives the mafia another night.</p></div>' : '') +
+      '<div class="panel stack">' + rosterChips() + '<p class="small muted">' + esc(countsLine()) + '</p></div>';
+    if (G.settings.timer > 0) {
+      html += '<div class="panel stack"><div class="timer" id="timer">' + fmt(G.settings.timer * 60) + '</div>' +
+        btn(ui.timerEnd ? 'Restart timer' : 'Start timer', 'timerStart') + '</div>';
+    }
+    html += '<p class="small muted">' + (G.settings.secretVote
+      ? 'Voting is secret: the device goes round and each living player picks a name.'
+      : 'Voting is a show of hands. The mayor counts and enters the result.') +
+      ' On a tie, ' + (G.settings.tie === 'mayor' ? 'the mayor decides.' : 'nobody is eliminated.') + '</p>' +
+      '<div class="grow"></div>' + btn('Call the vote', 'callVote', 'primary') +
+      (quiet ? btn('End the day without a vote', 'restDay') : '');
+    return html;
+  };
+
+  screens.voteOpen = function () {
+    var dayNo = G.morning ? G.morning.round : G.round;
+    return bar('Day ' + dayNo + ' · Vote') + '<h1>Who is voted out?</h1>' +
+      '<p class="muted">Mayor: count the hands, then choose the player with the most votes. On a tie, ' +
+      (G.settings.tie === 'mayor' ? 'you decide.' : 'nobody is eliminated.') + '</p>' +
+      choiceList(M.turnOrder(G), ui.sel, 'Nobody is eliminated') +
+      '<div class="grow"></div><div class="sticky">' +
+      btn('Confirm', 'voteOpenConfirm', 'primary', ui.sel === undefined ? 'disabled' : '') + '</div>' +
+      '<button class="link" data-act="backToDay">Back to discussion</button>';
+  };
+
+  screens.votePass = function () {
+    var p = P(ui.voters[ui.turn]);
+    return passScreen('Vote · ' + (ui.turn + 1) + ' of ' + ui.voters.length, '🗳️', 'Pass the device to', p.name, 'Vote in private.', 'showVote');
+  };
+
+  screens.votePick = function () {
+    var id = ui.voters[ui.turn];
+    var others = M.turnOrder(G).filter(function (x) { return x !== id; });
+    return bar('Vote · ' + (ui.turn + 1) + ' of ' + ui.voters.length) +
+      '<h2>' + nm(id) + ', who should be eliminated?</h2>' +
+      choiceList(others, ui.sel, 'Abstain') +
+      '<div class="grow"></div><div class="sticky">' +
+      btn('Cast my vote', 'voteCast', 'primary', ui.sel === undefined ? 'disabled' : '') + '</div>';
+  };
+
+  screens.voteTotals = function () {
+    var t = M.tallyVotes(ui.votes);
+    var dayNo = G.morning ? G.morning.round : G.round;
+    var html = bar('Day ' + dayNo + ' · Vote') + '<h3>Mayor, read this aloud</h3><h1>The votes</h1>' +
+      '<div class="panel">' + (t.counts.length ? tallyBars(t.counts) : '<p class="muted">Everyone abstained.</p>') + '</div><div class="grow"></div>';
+    if (t.top.length === 0) {
+      html += '<p class="center">Nobody received a vote.</p>' + btn('Continue', 'finishDay', 'primary', 'data-id="none"');
+    } else if (t.top.length === 1) {
+      html += '<p class="center"><strong>' + nm(t.top[0]) + '</strong> has the most votes.</p>' +
+        btn('Continue', 'finishDay', 'primary', 'data-id="' + t.top[0] + '"');
+    } else if (G.settings.tie === 'mayor') {
+      html += '<p class="center">It is a tie. Mayor, choose who is eliminated.</p>' +
+        t.top.map(function (id) { return btn(nm(id), 'finishDay', '', 'data-id="' + id + '"'); }).join('') +
+        btn('Nobody is eliminated', 'finishDay', '', 'data-id="none"');
+    } else {
+      html += '<p class="center">It is a tie. Nobody is eliminated.</p>' + btn('Continue', 'finishDay', 'primary', 'data-id="none"');
+    }
+    return html;
+  };
+
+  screens.dayResult = function () {
+    var html = bar('Day ' + (G.round - 1) + ' ends') + '<h3>Mayor, read this aloud</h3><div class="pass">';
+    if (ui.out === null) {
+      html += '<div class="panel result"><div class="glyph" aria-hidden="true">🤝</div><div class="big">Nobody was eliminated</div></div>';
+    } else {
+      html += '<div class="panel result"><div class="glyph" aria-hidden="true">⚖️</div><div class="big">' + nm(ui.out) + ' was voted out</div><div class="stamp">Voted out</div>' +
+        (G.settings.revealOnDeath ? '<p>' + nm(ui.out) + ' was <strong class="role-' + P(ui.out).role + '">' + esc(article(role(ui.out).name)) + '</strong>.</p>' : '') + '</div>';
+    }
+    html += '</div>' + btn(G.winner ? 'See how the game ended' : 'Begin night ' + G.round, 'afterDay', 'primary');
+    return html;
+  };
+
+  screens.over = function () {
+    var town = G.winner === 'town';
+    var title = town ? 'The town wins' : G.winner === 'nobody' ? 'The town loses' : 'The mafia win';
+    var why = G.winner === 'nobody' ? 'The mafia were already gone, and the town voted out one of its own.'
+      : !town ? 'The mafia now equal or outnumber the town.'
+      : G.settings.hiddenEnd ? 'The mafia were all gone, and the town let the day pass in peace.'
+      : 'Every mafia member has been eliminated.';
+    return '<div class="hero"><div class="tag">Game over</div><h1 class="' + (town ? 'role-doctor' : 'role-mafia') + '">' +
+      title + '</h1><div class="stamp">Case closed</div></div>' +
+      '<p class="center muted">' + why + '</p>' +
+      '<div class="panel"><table class="roster">' + G.players.map(function (p) {
+        return '<tr class="' + (p.alive ? '' : 'dead') + '"><td>' + esc(p.name) + (p.id === G.mayorId ? ' ★' : '') +
+          '</td><td class="role-' + p.role + '">' + esc(M.ROLES[p.role].name) + '</td></tr>';
+      }).join('') + '</table></div>' +
+      '<p class="small muted center">★ mayor · crossed out = dead</p><div class="grow"></div>' +
+      btn('Play again with the same players', 'again', 'primary') + btn('Home', 'endToHome');
+  };
+
+  /* ---------- actions ---------- */
+
+  function go(screen, patch) {
+    var next = { screen: screen };
+    for (var k in (patch || {})) next[k] = patch[k];
+    ui = next;
+    render();
+  }
+
+  function endGame() {
+    G = null;
+    saved = null;
+    Store.remove('game');
+  }
+
+  function parseSel(v) { return v === 'none' ? 'none' : Number(v); }
+
+  function advanceNight() {
+    var order = M.turnOrder(G);
+    if (ui.turn + 1 < order.length) return go('nightPass', { turn: ui.turn + 1 });
+    M.resolveNight(G);
+    go('mayorPass', { next: 'morning' });
+  }
+
+  var actions = {
+    home: function () { go('home'); },
+    howto: function () { go('howto'); },
+    install: function () {
+      if (!installEvt) return go('installHelp');
+      installEvt.prompt();
+      installEvt = null;
+    },
+    newGame: function () {
+      if (saved && saved.G && !saved.G.winner) {
+        return go('confirm', { msg: 'Start a new game? The game in progress will be lost.', yesLabel: 'Start a new game', yes: 'newYes', back: ui });
+      }
+      endGame();
+      go('players');
+    },
+    newYes: function () { endGame(); go('players'); },
+    quitYes: function () { endGame(); go('home'); },
+    confirmNo: function () { ui = ui.back; render(); },
+    resume: function () {
+      G = saved.G;
+      ui = saved.ui;
+      // Never reopen straight onto a private screen: go back to its hand-over screen.
+      if (ui.screen === 'reveal') ui = { screen: 'revealPass', turn: ui.turn };
+      else if (ui.screen === 'nightPick') ui = { screen: 'nightPass', turn: ui.turn };
+      else if (ui.screen === 'nightAck') return advanceNight();
+      else if (ui.screen === 'votePick') ui = { screen: 'votePass', turn: ui.turn, voters: ui.voters, votes: ui.votes };
+      render();
+    },
+    quit: function () {
+      go('confirm', { msg: 'Quit this game? It cannot be resumed.', yesLabel: 'Quit game', yes: 'quitYes', back: ui });
+    },
+
+    toPlayers: function () { go('players'); },
+    setMayor: function (d) { prefs.mayor = Number(d.i); savePrefs(); render(); },
+    moveUp: function (d) { moveName(Number(d.i), -1); },
+    moveDown: function (d) { moveName(Number(d.i), 1); },
+    removeName: function (d) {
+      var i = Number(d.i);
+      prefs.names.splice(i, 1);
+      if (prefs.mayor === i) prefs.mayor = 0;
+      else if (prefs.mayor > i) prefs.mayor--;
+      savePrefs();
+      go('players');
+    },
+    toSetup: function () { go('setup'); },
+
+    skin: function (d) { prefs.skin = d.v === 'file' ? 'file' : 'noir'; savePrefs(); render(); },
+    countsMode: function (d) { prefs.countsMode = d.v; savePrefs(); render(); },
+    step: function (d) {
+      var v = prefs.counts[d.role] + Number(d.d);
+      var min = d.role === 'mafia' ? 1 : 0;
+      prefs.counts[d.role] = Math.max(min, Math.min(prefs.names.length, v));
+      savePrefs();
+      render();
+    },
+    start: function () {
+      var n = prefs.names.length;
+      var manual = prefs.countsMode === 'manual';
+      var counts = manual ? prefs.counts : M.randomCounts(n);
+      var settings = {};
+      for (var k in prefs.settings) settings[k] = prefs.settings[k];
+      settings.showCounts = manual || prefs.showRandom;
+      G = M.newGame({ names: prefs.names.slice(), mayorId: prefs.mayor, counts: counts, settings: settings });
+      go('revealPass', { turn: 0 });
+    },
+
+    showReveal: function () { go('reveal', { turn: ui.turn }); },
+    revealDone: function () {
+      if (ui.turn + 1 < G.players.length) go('revealPass', { turn: ui.turn + 1 });
+      else go('nightPass', { turn: 0 });
+    },
+
+    select: function (d) { ui.sel = parseSel(d.id); render(); },
+    rankTap: function (d) {
+      var id = Number(d.id);
+      var list = (ui.rank || []).slice();
+      var at = list.indexOf(id);
+      if (at !== -1) list.splice(at, 1);
+      else if (list.length < M.picksNeeded(G, M.turnOrder(G)[ui.turn])) list.push(id);
+      ui.rank = list;
+      render();
+    },
+
+    showNight: function () { go('nightPick', { turn: ui.turn }); },
+    nightConfirm: function () {
+      var id = M.turnOrder(G)[ui.turn];
+      var picks = G.settings.rank ? (ui.rank || []) : (ui.sel === undefined ? [] : [ui.sel]);
+      var res = M.submitNightPick(G, id, picks);
+      go('nightAck', { turn: ui.turn, ack: { picks: picks, isMafia: !!res.isMafia } });
+    },
+    nightNext: advanceNight,
+
+    mayorReady: function () { go(ui.next, { votes: ui.votes }); },
+    afterMorning: function () { go(G.winner ? 'over' : 'day'); },
+
+    timerStart: function () { ui.timerEnd = Date.now() + G.settings.timer * 60000; ui.buzzed = false; render(); },
+    callVote: function () {
+      if (G.settings.secretVote) go('votePass', { turn: 0, voters: M.turnOrder(G), votes: {} });
+      else go('voteOpen');
+    },
+    backToDay: function () { go('day'); },
+    restDay: function () { finishDay(null); },
+    voteOpenConfirm: function () { finishDay(ui.sel === 'none' ? null : ui.sel); },
+    showVote: function () { go('votePick', { turn: ui.turn, voters: ui.voters, votes: ui.votes }); },
+    voteCast: function () {
+      ui.votes[ui.voters[ui.turn]] = ui.sel === 'none' ? null : ui.sel;
+      if (ui.turn + 1 < ui.voters.length) go('votePass', { turn: ui.turn + 1, voters: ui.voters, votes: ui.votes });
+      else go('mayorPass', { next: 'voteTotals', votes: ui.votes });
+    },
+    finishDay: function (d) { finishDay(d.id === 'none' ? null : Number(d.id)); },
+    afterDay: function () {
+      if (G.winner) go('over');
+      else go('nightPass', { turn: 0 });
+    },
+
+    again: function () { endGame(); go('setup'); },
+    endToHome: function () { endGame(); go('home'); }
+  };
+
+  function finishDay(id) {
+    M.resolveDay(G, id);
+    go('dayResult', { out: id });
+  }
+
+  function moveName(i, d) {
+    var j = i + d;
+    if (j < 0 || j >= prefs.names.length) return;
+    var t = prefs.names[i]; prefs.names[i] = prefs.names[j]; prefs.names[j] = t;
+    if (prefs.mayor === i) prefs.mayor = j;
+    else if (prefs.mayor === j) prefs.mayor = i;
+    savePrefs();
+    render();
+  }
+
+  function addName(raw) {
+    var name = raw.replace(/\s+/g, ' ').trim();
+    if (!name) return;
+    var lower = name.toLowerCase();
+    if (prefs.names.some(function (x) { return x.toLowerCase() === lower; })) {
+      ui.error = 'There is already a player called ' + name + '.';
+    } else if (prefs.names.length < M.MAX_PLAYERS) {
+      prefs.names.push(name);
+      ui.error = null;
+      savePrefs();
+    }
+    render();
+    var input = document.getElementById('addName');
+    if (input && !input.disabled) input.focus();
+  }
+
+  /* ---------- timer ---------- */
+
+  function fmt(sec) {
+    sec = Math.max(0, Math.ceil(sec));
+    var s = sec % 60;
+    return Math.floor(sec / 60) + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function tick() {
+    var el = document.getElementById('timer');
+    if (!el || !ui.timerEnd) return;
+    var left = (ui.timerEnd - Date.now()) / 1000;
+    if (left <= 0) {
+      el.textContent = "Time's up";
+      el.classList.add('up');
+      if (!ui.buzzed) {
+        ui.buzzed = true;
+        if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
+      }
+    } else {
+      el.textContent = fmt(left);
+    }
+  }
+
+  /* ---------- render and events ---------- */
+
+  function render() {
+    if (timerHandle) { clearInterval(timerHandle); timerHandle = null; }
+    app.innerHTML = screens[ui.screen]();
+    document.body.dataset.skin = prefs.skin;
+    document.body.dataset.theme = THEME[ui.screen === 'confirm' ? ui.back.screen : ui.screen] || 'base';
+    if (ui.screen !== lastScreen) { window.scrollTo(0, 0); lastScreen = ui.screen; }
+    persistGame();
+
+    if (ui.screen === 'reveal') bindHold();
+    if (ui.screen === 'day' && ui.timerEnd) { tick(); timerHandle = setInterval(tick, 250); }
+  }
+
+  function bindHold() {
+    var pad = document.getElementById('hold');
+    var done = document.getElementById('revealDone');
+    function show(e) {
+      if (e.pointerId !== undefined && pad.setPointerCapture) {
+        try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      }
+      pad.classList.add('showing');
+      done.disabled = false;
+    }
+    function hide() { pad.classList.remove('showing'); }
+    pad.addEventListener('pointerdown', show);
+    pad.addEventListener('pointerup', hide);
+    pad.addEventListener('pointercancel', hide);
+    pad.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    pad.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); show(e); } });
+    pad.addEventListener('keyup', hide);
+    pad.addEventListener('blur', hide);
+  }
+
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest('[data-act]');
+    if (!el || el.disabled) return;
+    var fn = actions[el.dataset.act];
+    if (fn) fn(el.dataset);
+  });
+
+  document.addEventListener('submit', function (e) {
+    if (e.target.id !== 'addForm') return;
+    e.preventDefault();
+    addName(document.getElementById('addName').value);
+  });
+
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (el.dataset.set) {
+      var key = el.dataset.set;
+      if (el.type === 'checkbox') prefs.settings[key] = el.checked;
+      else prefs.settings[key] = key === 'timer' ? Number(el.value) : el.value;
+      savePrefs();
+    } else if (el.dataset.pref) {
+      prefs[el.dataset.pref] = el.checked;
+      savePrefs();
+    }
+  });
+
+  // Hide anything private if the app is put in the background mid-turn.
+  document.addEventListener('visibilitychange', function () {
+    var pad = document.getElementById('hold');
+    if (document.hidden && pad) pad.classList.remove('showing');
+  });
+
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () { /* offline use is optional */ });
+    });
+  }
+
+  render();
+})();
