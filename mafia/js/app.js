@@ -394,12 +394,10 @@
   };
 
   /* Letters thrown across a box. Each glyph is [letter, x, y, turn, size].
-     Every letter drifts gently on its own and can be dragged about (bindFields). */
+     bindFields then sets them moving and lets players drag and throw them. */
   function glyphField(glyphs, cls) {
-    function wob() { return (Math.random() * 14 - 7).toFixed(1) + 'px'; }
     return '<div class="spirit-field ' + (cls || '') + '">' + glyphs.map(function (g) {
-      return '<span class="g" style="left:' + g[1] / 10 + '%;top:' + g[2] / 10 + '%;font-size:' + g[4] + '%;--dx:' + wob() + ';--dy:' + wob() +
-        ';animation-duration:' + (4 + Math.random() * 5).toFixed(1) + 's;animation-delay:-' + (Math.random() * 6).toFixed(1) + 's">' +
+      return '<span class="g" data-x="' + g[1] / 1000 + '" data-y="' + g[2] / 1000 + '" style="font-size:' + g[4] + '%">' +
         '<i style="transform:rotate(' + g[3] + 'deg)">' + esc(g[0]) + '</i></span>';
     }).join('') + '</div>';
   }
@@ -457,7 +455,7 @@
     } else {
       html += '<p>You are the medium. ' + (heard.length === 1 ? 'One message has' : heard.length + ' messages have') + ' come through. ' +
         (draw ? 'Parts are missing and some marks are false.'
-          : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned. Drag them to rearrange.') +
+          : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned. Drag them to rearrange, or flick them out of the way.') +
         ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
     }
     return html + '<div class="grow"></div><div class="sticky">' + btn('Listen…', 'spiritDone', 'primary', 'id="spiritGo" disabled') + '</div>';
@@ -896,30 +894,97 @@
     pad.addEventListener('pointercancel', end);
   }
 
-  /* Lets a player drag the floating letters around their box. */
+  /* The floating letters. Each one drifts slowly and bounces off the edges of
+     its box. A player can pick one up and move it; when they let go it carries
+     on at the speed and direction it was moving, then slowly eases back to a drift. */
+  var DRIFT = 12;        // gentle speed, in pixels a second
+  var MAX_SPEED = 1600;  // fastest a thrown letter may travel
+  var floatHandle = null;
+
   function bindFields() {
-    Array.prototype.forEach.call(document.querySelectorAll('.spirit-field'), function (field) {
+    var still = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var drift = still ? 0 : DRIFT;
+    var fields = Array.prototype.map.call(document.querySelectorAll('.spirit-field'), function (field) {
+      var w = field.clientWidth, h = field.clientHeight;
       var held = null;
       var top = 1;
+      var items = Array.prototype.map.call(field.querySelectorAll('.g'), function (el) {
+        var angle = Math.random() * Math.PI * 2;
+        var speed = drift * (0.5 + Math.random());
+        return { el: el, x: Number(el.dataset.x) * w, y: Number(el.dataset.y) * h, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, trail: [] };
+      });
+      function place(it) { it.el.style.transform = 'translate(' + it.x.toFixed(1) + 'px,' + it.y.toFixed(1) + 'px) translate(-50%,-50%)'; }
+      function point(e) {
+        var r = field.getBoundingClientRect();
+        return { x: Math.min(w - 12, Math.max(12, e.clientX - r.left)), y: Math.min(h - 12, Math.max(12, e.clientY - r.top)), t: e.timeStamp || Date.now() };
+      }
+      items.forEach(place);
       field.addEventListener('pointerdown', function (e) {
         var g = e.target.closest ? e.target.closest('.g') : null;
         if (!g) return;
         e.preventDefault();
-        held = g;
+        held = items.filter(function (it) { return it.el === g; })[0];
+        held.trail = [point(e)];
+        held.vx = held.vy = 0;
         g.classList.add('held');
         g.style.zIndex = ++top;
         try { g.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       });
       field.addEventListener('pointermove', function (e) {
         if (!held) return;
-        var r = field.getBoundingClientRect();
-        held.style.left = Math.min(97, Math.max(3, 100 * (e.clientX - r.left) / r.width)) + '%';
-        held.style.top = Math.min(97, Math.max(3, 100 * (e.clientY - r.top) / r.height)) + '%';
+        var p = point(e);
+        held.x = p.x; held.y = p.y;
+        held.trail.push(p);
+        if (held.trail.length > 6) held.trail.shift();
+        place(held);
       });
-      function drop() { if (held) held.classList.remove('held'); held = null; }
+      function drop(e) {
+        if (!held) return;
+        // Speed over the last moments of the drag, so a flick throws and a careful placement does not.
+        var now = (e && e.timeStamp) || Date.now();
+        var recent = held.trail.filter(function (p) { return now - p.t < 120; });
+        if (recent.length > 1) {
+          var a = recent[0], b = recent[recent.length - 1];
+          var dt = Math.max(16, b.t - a.t) / 1000;
+          held.vx = (b.x - a.x) / dt;
+          held.vy = (b.y - a.y) / dt;
+          var sp = Math.sqrt(held.vx * held.vx + held.vy * held.vy);
+          if (sp > MAX_SPEED) { held.vx *= MAX_SPEED / sp; held.vy *= MAX_SPEED / sp; }
+        }
+        held.el.classList.remove('held');
+        held = null;
+      }
       field.addEventListener('pointerup', drop);
       field.addEventListener('pointercancel', drop);
+      return {
+        step: function (dt) {
+          w = field.clientWidth; h = field.clientHeight;
+          items.forEach(function (it) {
+            if (it === held) return;
+            var sp = Math.sqrt(it.vx * it.vx + it.vy * it.vy);
+            if (!sp) return;
+            if (sp > drift) { // ease a thrown letter back toward a drift
+              var k = Math.max(drift / sp, Math.exp(-0.5 * dt));
+              it.vx *= k; it.vy *= k;
+            }
+            it.x += it.vx * dt; it.y += it.vy * dt;
+            if (it.x < 12) { it.x = 12; it.vx = Math.abs(it.vx); }
+            if (it.x > w - 12) { it.x = w - 12; it.vx = -Math.abs(it.vx); }
+            if (it.y < 12) { it.y = 12; it.vy = Math.abs(it.vy); }
+            if (it.y > h - 12) { it.y = h - 12; it.vy = -Math.abs(it.vy); }
+            place(it);
+          });
+        }
+      };
     });
+    var last = null;
+    function frame(t) {
+      var dt = last === null ? 0 : Math.min(0.05, (t - last) / 1000);
+      last = t;
+      fields.forEach(function (f) { f.step(dt); });
+      floatHandle = requestAnimationFrame(frame);
+    }
+    floatHandle = requestAnimationFrame(frame);
   }
 
   function tickSpirit() {
@@ -989,6 +1054,7 @@
 
   function render() {
     if (timerHandle) { clearInterval(timerHandle); timerHandle = null; }
+    if (floatHandle) { cancelAnimationFrame(floatHandle); floatHandle = null; }
     app.innerHTML = screens[ui.screen]();
     document.body.dataset.skin = prefs.skin;
     document.body.dataset.theme = THEME[ui.screen === 'confirm' ? ui.back.screen : ui.screen] || 'base';
