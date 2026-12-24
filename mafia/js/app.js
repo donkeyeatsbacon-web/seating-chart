@@ -397,7 +397,7 @@
      bindFields then sets them moving and lets players drag and throw them. */
   function glyphField(glyphs, cls) {
     return '<div class="spirit-field ' + (cls || '') + '">' + glyphs.map(function (g) {
-      return '<span class="g" data-x="' + g[1] / 1000 + '" data-y="' + g[2] / 1000 + '" style="font-size:' + g[4] + '%">' +
+      return '<span class="g" data-x="' + g[1] / 1000 + '" data-y="' + g[2] / 1000 + '" data-rot="' + g[3] + '" style="font-size:' + g[4] + '%">' +
         '<i style="transform:rotate(' + g[3] + 'deg)">' + esc(g[0]) + '</i></span>';
     }).join('') + '</div>';
   }
@@ -449,13 +449,13 @@
     var html = bar('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length) +
       '<h2>' + nm(id) + ', the dead are trying to speak</h2>';
     if (heard === null) {
-      html += '<p>You are not a medium. To you it is only noise' + (draw ? '.' : ', though you may drag the letters about.') + '</p>' + noiseHtml();
+      html += '<p>You are not a medium. To you it is only noise' + (draw ? '.' : ', though you may drag, throw and turn the letters.') + '</p>' + noiseHtml();
     } else if (!heard.length) {
       html += '<div class="panel result"><div class="big">Silence</div><p class="muted">You are the medium, but the dead sent nothing tonight.</p></div>';
     } else {
       html += '<p>You are the medium. ' + (heard.length === 1 ? 'One message has' : heard.length + ' messages have') + ' come through. ' +
         (draw ? 'Parts are missing and some marks are false.'
-          : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned. Drag them to rearrange, or flick them out of the way.') +
+          : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned. Drag a letter to move it, flick it to throw it, and tap it to turn it. With two fingers, hold a letter and twist.') +
         ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
     }
     return html + '<div class="grow"></div><div class="sticky">' + btn('Listen…', 'spiritDone', 'primary', 'id="spiritGo" disabled') + '</div>';
@@ -911,19 +911,39 @@
       var items = Array.prototype.map.call(field.querySelectorAll('.g'), function (el) {
         var angle = Math.random() * Math.PI * 2;
         var speed = drift * (0.5 + Math.random());
-        return { el: el, x: Number(el.dataset.x) * w, y: Number(el.dataset.y) * h, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, trail: [] };
+        return { el: el, x: Number(el.dataset.x) * w, y: Number(el.dataset.y) * h, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, trail: [], rot: Number(el.dataset.rot) || 0 };
       });
       function place(it) { it.el.style.transform = 'translate(' + it.x.toFixed(1) + 'px,' + it.y.toFixed(1) + 'px) translate(-50%,-50%)'; }
       function point(e) {
         var r = field.getBoundingClientRect();
         return { x: Math.min(w - 12, Math.max(12, e.clientX - r.left)), y: Math.min(h - 12, Math.max(12, e.clientY - r.top)), t: e.timeStamp || Date.now() };
       }
+      function turn(it, deg) { it.rot = deg; it.el.firstChild.style.transform = 'rotate(' + deg.toFixed(1) + 'deg)'; }
+      function bearing(it, e) { // direction from the held letter to a second finger, in degrees
+        var r = field.getBoundingClientRect();
+        return Math.atan2(e.clientY - r.top - it.y, e.clientX - r.left - it.x) * 180 / Math.PI;
+      }
+      var heldId = null;  // the finger carrying the letter
+      var twist = null;   // a second finger turning it
+      var start = null;   // where and when the carrying finger went down
+      var was = null;     // how the letter was moving before it was picked up
       items.forEach(place);
       field.addEventListener('pointerdown', function (e) {
+        if (held) { // a second finger: twist the held letter
+          if (!twist && e.pointerId !== heldId) {
+            e.preventDefault();
+            twist = { id: e.pointerId, from: bearing(held, e), rot: held.rot };
+            held.el.classList.add('turning');
+          }
+          return;
+        }
         var g = e.target.closest ? e.target.closest('.g') : null;
         if (!g) return;
         e.preventDefault();
         held = items.filter(function (it) { return it.el === g; })[0];
+        heldId = e.pointerId;
+        start = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false, twisted: false };
+        was = { vx: held.vx, vy: held.vy };
         held.trail = [point(e)];
         held.vx = held.vy = 0;
         g.classList.add('held');
@@ -932,6 +952,13 @@
       });
       field.addEventListener('pointermove', function (e) {
         if (!held) return;
+        if (twist && e.pointerId === twist.id) {
+          start.twisted = true;
+          turn(held, twist.rot + bearing(held, e) - twist.from);
+          return;
+        }
+        if (e.pointerId !== heldId) return;
+        if (Math.abs(e.clientX - start.x) + Math.abs(e.clientY - start.y) > 8) start.moved = true;
         var p = point(e);
         held.x = p.x; held.y = p.y;
         held.trail.push(p);
@@ -940,6 +967,23 @@
       });
       function drop(e) {
         if (!held) return;
+        if (twist && e && e.pointerId === twist.id) { // the turning finger lifted; the letter is still held
+          twist = null;
+          held.el.classList.remove('turning');
+          return;
+        }
+        if (e && e.pointerId !== heldId) return;
+        if (!start.moved && !start.twisted && Date.now() - start.t < 400) {
+          // A tap: turn the letter an eighth of a circle and let it carry on as it was.
+          held.el.classList.add('turning');
+          turn(held, held.rot + 45);
+          held.vx = was.vx; held.vy = was.vy;
+          held.el.classList.remove('held');
+          var tapped = held.el;
+          setTimeout(function () { tapped.classList.remove('turning'); }, 200);
+          held = null; twist = null;
+          return;
+        }
         // Speed over the last moments of the drag, so a flick throws and a careful placement does not.
         var now = (e && e.timeStamp) || Date.now();
         var recent = held.trail.filter(function (p) { return now - p.t < 120; });
@@ -952,7 +996,8 @@
           if (sp > MAX_SPEED) { held.vx *= MAX_SPEED / sp; held.vy *= MAX_SPEED / sp; }
         }
         held.el.classList.remove('held');
-        held = null;
+        held.el.classList.remove('turning');
+        held = null; twist = null;
       }
       field.addEventListener('pointerup', drop);
       field.addEventListener('pointercancel', drop);
