@@ -214,7 +214,7 @@
       '<li><strong>Mafia</strong> each rank three townspeople to kill: 3 points for a first choice, 2 for a second, 1 for a third. The highest total dies. If the top is tied, nobody dies.</li>' +
       '<li><strong>Doctors</strong> each protect one player per night: their first pick. A doctor cannot protect themselves or another doctor.</li>' +
       '<li><strong>Detectives</strong> each investigate one player per night, their first pick, and learn whether that player is mafia.</li>' +
-      '<li><strong>Mediums</strong> are optional. In a game with a medium, dead players become ghosts: at the start of each night each ghost may type or draw one message. A living medium sees the messages, garbled and unsigned: every typed letter arrives, but scattered, turned, drifting and mixed with false ones, and can be dragged about. The dead may lie. Every other living player sees the same messages drowned in noise, for the same length of time, so nobody can tell who the medium is.</li>' +
+      '<li><strong>Mediums</strong> are optional. In a game with a medium, dead players become ghosts: at the start of each night each ghost may type or draw one message. A living medium sees the messages, garbled and unsigned: every typed letter arrives, but scattered, turned, drifting and mixed with false ones. The dead may lie. Every other living player sees the same messages drowned in noise, for the same length of time, so nobody can tell who the medium is.</li>' +
       '<li><strong>Villagers</strong> pick who they suspect. It does not change the game, but it keeps every turn looking the same.</li>' +
       '<li>The mayor can switch to one pick each instead of three. Then the most-picked name among the mafia dies, and a tie goes to the mafia member who played last.</li></ul>' +
       '<h2>Day</h2><ul>' +
@@ -449,13 +449,13 @@
     var html = bar('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length) +
       '<h2>' + nm(id) + ', the dead are trying to speak</h2>';
     if (heard === null) {
-      html += '<p>You are not a medium. To you it is only noise' + (draw ? '.' : ', though you may drag, throw and turn the letters.') + '</p>' + noiseHtml();
+      html += '<p>You are not a medium. To you it is only noise.</p>' + noiseHtml();
     } else if (!heard.length) {
       html += '<div class="panel result"><div class="big">Silence</div><p class="muted">You are the medium, but the dead sent nothing tonight.</p></div>';
     } else {
       html += '<p>You are the medium. ' + (heard.length === 1 ? 'One message has' : heard.length + ' messages have') + ' come through. ' +
         (draw ? 'Parts are missing and some marks are false.'
-          : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned. Drag a letter to move it, flick it to throw it, and tap it to turn it. With two fingers, hold a letter and twist.') +
+          : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned.') +
         ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
     }
     return html + '<div class="grow"></div><div class="sticky">' + btn('Listen…', 'spiritDone', 'primary', 'id="spiritGo" disabled') + '</div>';
