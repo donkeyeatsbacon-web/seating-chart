@@ -1,12 +1,13 @@
 /* Offline support. This app shares its website with others, so it only ever clears its own saved copies.
     Bump VERSION whenever any app file changes, so phones fetch the new copy. */
-var VERSION = 'mafia-v24';
+var VERSION = 'mafia-v25';
 var FILES = [
   './',
   'index.html',
   'styles.css',
   'js/storage.js',
   'js/narratives.js',
+  'js/qr.js',
   'js/modes/classic.js',
   'js/app.js',
   'manifest.webmanifest',

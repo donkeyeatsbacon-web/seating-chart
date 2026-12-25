@@ -11,7 +11,7 @@
 
   var prefs = loadPrefs();
   var G = null;                 // the game in progress
-  var ui = { screen: 'home' };  // which screen, and what is selected on it
+  var ui = { screen: /[?&]room=[A-Za-z]{4}(?:&|$)/.test(location.search) ? 'onStart' : 'home' };  // which screen, and what is selected on it
   var saved = Store.load('game');
   var timerHandle = null;
   var lastScreen = null;
@@ -1135,6 +1135,18 @@
   var O = { ws: null, v: null, key: '', code: '', token: '', name: '', err: '', want: false, retry: 0, lost: false, spiritFor: 0, spiritEnd: 0, busy: false };
   var onSaved = Store.load('online'); // the room this phone was last in, for rejoining
 
+  /* The address a QR code carries: this page, with the room code on the end. */
+  function onLink(code) { return location.origin + location.pathname + '?room=' + code; }
+
+  /* A phone that scanned the code arrives with ?room=CODE. Remember the code,
+     tidy the address bar, and open straight onto the join screen. */
+  var onScanned = (function () {
+    var m = /[?&]room=([A-Za-z]{4})(?:&|$)/.exec(location.search);
+    if (!m) return '';
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* not allowed here */ }
+    return m[1].toUpperCase();
+  })();
+
   function onToken() {
     var a = new Uint8Array(16), s = '';
     crypto.getRandomValues(a);
@@ -1144,6 +1156,7 @@
 
   function onConnect(code, name, token) {
     O.code = code; O.name = name; O.token = token; O.want = true; O.err = ''; O.v = null; O.key = ''; O.retry = 0;
+    onScanned = '';
     onSaved = { code: code, name: name, token: token };
     Store.save('online', onSaved);
     G = null;
@@ -1251,14 +1264,16 @@
       '<h1>Everyone on their own phone</h1>' +
       '<p class="muted">Each player joins on their own device and everyone takes their turn at the same time. Every phone needs an internet connection.</p>' +
       (O.err ? '<p class="warn" role="alert">' + esc(O.err) + '</p>' : '');
-    if (onSaved) html += btn('Rejoin room ' + esc(onSaved.code) + ' as ' + esc(onSaved.name), 'onRejoin', 'primary');
-    html += '<div><h3>Your name</h3><input class="field" id="onName" type="text" maxlength="16" autocomplete="off" value="' + esc(name) + '" placeholder="Name"></div>' +
-      '<div class="panel stack"><h3>Start a room</h3><p class="small muted">You will be the mayor: you set up the game and read the story aloud.</p>' +
-        btn('Host a new room', 'onHost', onSaved ? '' : 'primary', O.busy ? 'disabled' : '') + '</div>' +
-      '<div class="panel stack"><h3>Join a room</h3>' +
-        '<input class="field code" id="onCode" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Room code" aria-label="Room code">' +
-        btn('Join', 'onJoin') + '</div>';
-    return html;
+    var rejoin = onSaved && (!onScanned || onSaved.code === onScanned);
+    if (rejoin) html += btn('Rejoin room ' + esc(onSaved.code) + ' as ' + esc(onSaved.name), 'onRejoin', 'primary');
+    var nameBox = '<div><h3>Your name</h3><input class="field" id="onName" type="text" maxlength="16" autocomplete="off" value="' + esc(name) + '" placeholder="Name"></div>';
+    var join = '<div class="panel stack"><h3>Join ' + (onScanned ? 'room ' + esc(onScanned) : 'a room') + '</h3>' +
+        '<input class="field code" id="onCode" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Room code" aria-label="Room code" value="' + esc(onScanned) + '">' +
+        btn('Join', 'onJoin', onScanned && !rejoin ? 'primary' : '') +
+        (onScanned ? '' : '<p class="small muted">Or scan the square on the host\'s screen with your camera.</p>') + '</div>';
+    var host = '<div class="panel stack"><h3>Start a room</h3><p class="small muted">You will be the mayor: you set up the game and read the story aloud.</p>' +
+        btn('Host a new room', 'onHost', rejoin || onScanned ? '' : 'primary', O.busy ? 'disabled' : '') + '</div>';
+    return html + nameBox + (onScanned ? join + host : host + join);
   };
 
   var onPhase = {};
@@ -1266,8 +1281,9 @@
   onPhase.lobby = function (v) {
     var L = v.lobby, u = L.setup, s = u.settings, n = L.members.length, manual = u.countsMode === 'manual';
     var html = bar('Room ' + v.code) +
-      '<div class="panel result"><div class="muted">Room code</div><div class="big code">' + esc(v.code) + '</div>' +
-      '<p class="small muted">On each phone, open rosterhelper.com/mafia, choose Own phones and enter this code.</p></div>' +
+      '<div class="panel result">' + (window.MafiaQR ? window.MafiaQR.svg(onLink(v.code)) : '') +
+      '<div class="muted">Room code</div><div class="big code">' + esc(v.code) + '</div>' +
+      '<p class="small muted">To join, scan the square with a phone camera. Or open rosterhelper.com/mafia, choose Own phones and enter the code.</p></div>' +
       '<div class="panel stack"><h3>' + plural(n, 'player') + ' in the room</h3><div class="chips">' + L.members.map(function (m, i) {
         return '<span class="chip' + (i === L.host ? ' star' : '') + '">' + esc(m) + '</span>';
       }).join('') + '</div><p class="small muted">★ host and mayor</p></div><div id="onNote">' + onNoteHtml() + '</div>';

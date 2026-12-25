@@ -356,3 +356,4 @@ body[data-skin="file"] .story { font-style: normal; font-size: 1.1rem; }
 .big.code { font-size: 2.6rem; font-weight: 700; }
 details > summary { cursor: pointer; padding: 6px 0; color: var(--muted); }
 details .stack { margin-top: 8px; }
+.qr { display: block; width: min(240px, 70%); height: auto; margin: 0 auto 12px; border-radius: 8px; }
