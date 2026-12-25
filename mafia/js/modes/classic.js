@@ -52,6 +52,8 @@
     showCounts: true,     // tell everyone how many of each role are in the game
     rank: true,           // every player ranks three names at night; a tied mafia ranking kills nobody
     hiddenEnd: true,      // the game does not say when the last mafia is out; the town must work it out
+    nightTalk: true,      // the table keeps debating while the device goes round at night
+    questions: true,      // each night pass asks that player a question to answer aloud
     ghostMode: 'type',    // how the dead write to a medium: 'type' or 'draw'
     ghostClarity: 2       // how garbled their messages arrive: 1 = murky, 2 = faint, 3 = barely there
   };

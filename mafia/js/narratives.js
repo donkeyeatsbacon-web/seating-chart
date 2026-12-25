@@ -264,6 +264,84 @@
     "The enemy was already defeated. The town could not stop looking for one, and so it made one."
   ];
 
+  /* Questions a player answers aloud before a night turn. They must be safe for any
+     role to answer, and the first-night ones must work before anything has happened. */
+  N.questionFirst = [
+    "Who at this table would make the most convincing liar, and why?",
+    "Who do you trust least before anything has even happened?",
+    "If you had to pick one person to run this town, who would it be?",
+    "Who here looks far too calm right now?",
+    "Who would you least like to be alone with tonight?",
+    "Name one person you would follow anywhere, and one you would not.",
+    "Who is trying hardest not to be noticed?",
+    "If the mafia were clever, who would they have chosen? Point at someone.",
+    "Who looked at their role the longest?",
+    "Who do you think is pleased with the role they were dealt?",
+    "Whose face gave something away when the roles went round?",
+    "Who at this table has fooled you before, in any game?",
+    "Who would the town miss most if they were gone by morning?",
+    "Who would you want as the doctor, and who would you never trust with it?",
+    "Who is talking more than usual tonight? Who is talking less?",
+    "If you were mafia, who would you get rid of first? Say why.",
+    "Who here is the worst at keeping a secret?",
+    "Who do you expect to accuse you first?",
+    "Pick the two people here most likely to be working together.",
+    "Who would you vote out right now, on instinct alone?"
+  ];
+
+  N.question = [
+    "Who has been too quiet? Name them.",
+    "Who changed their mind too easily today?",
+    "Whose vote today surprised you?",
+    "Who are you surest is innocent, and what would change your mind?",
+    "If you die tonight, who should the town look at first?",
+    "Who has been steering the talk? Is that a good thing?",
+    "Who defended someone they had no reason to defend?",
+    "Who accused first today, and did it feel honest?",
+    "Name the person you would vote out tomorrow if nothing changes.",
+    "Who has said the least that could ever be proved wrong?",
+    "Who do you think the mafia are afraid of?",
+    "Whose story has changed since the first night?",
+    "Who is agreeing with everyone? Why might that be?",
+    "Which two players have not disagreed once?",
+    "Who seemed relieved when the vote was over?",
+    "Who would gain most from the last death?",
+    "Who have you been wrong about so far?",
+    "Who is asking questions and never answering them?",
+    "If you had to clear one person for the rest of the game, who?",
+    "Who jumped onto an accusation a little too quickly?",
+    "Who keeps bringing up the same name? Is it a lead or a distraction?",
+    "Who do you think suspects you, and are they right to?",
+    "What is the one thing someone said today that did not add up?",
+    "Who would you want standing next to you at the final vote?",
+    "Who has been lucky to survive this long?",
+    "If the mafia chose tonight's victim to frame someone, who is being framed?",
+    "Who has been watching instead of talking?",
+    "Who made the best argument today? Did you believe it?",
+    "Whose silence feels like fear, and whose feels like a plan?",
+    "Tell the town one thing you noticed that nobody has mentioned.",
+    "Who has voted with the crowd every time?",
+    "Who are you protecting, even a little, and why?",
+    "Who do you think is claiming to know more than they do?",
+    "If you could ask one player one question and get the truth, who and what?",
+    "Who looked away when the last name was read out?",
+    "Who would you say is playing the same way they did last game?",
+    "Who has the most to lose if the town gets tomorrow's vote right?",
+    "Which living player has been accused least? Is that earned?",
+    "Do you think there are still mafia among us? How many?",
+    "Who should the town stop listening to?",
+    "Who has been kind to you today, and do you trust it?",
+    "Who would you save tonight if you could save only one?",
+    "What did the town get wrong today?",
+    "Who is hoping the rest of us keep arguing?",
+    "Who will be dead by morning? Make your guess.",
+    "Which of your own choices so far do you regret?",
+    "Who has not yet been asked a hard question? Ask them one now.",
+    "Who seems to know what happens at night a little too well?",
+    "If you are wrong about your top suspect, who is next on your list?",
+    "Whose turn with the device took longer than it should have?"
+  ];
+
   root.MafiaNarratives = N;
   if (typeof module !== 'undefined' && module.exports) module.exports = N;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -345,3 +345,7 @@ body[data-skin="file"] .story { font-style: normal; font-size: 1.1rem; }
 
 /* Seconds left with the ghost messages */
 .countdown { font-size: 2.6rem; font-weight: 700; text-align: center; line-height: 1.1; font-variant-numeric: tabular-nums; }
+
+/* The question a player answers aloud before a night turn */
+.ask { text-align: left; }
+.ask h3 { margin: 0; }

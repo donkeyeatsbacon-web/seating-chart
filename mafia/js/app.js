@@ -96,14 +96,14 @@
     return '<button class="btn ' + (cls || '') + '" data-act="' + act + '" ' + (attrs || '') + '>' + label + '</button>';
   }
 
-  function passScreen(label, glyph, to, name, note, act) {
+  function passScreen(label, glyph, to, name, note, act, extra) {
     return bar(label) +
       '<div class="pass">' +
         '<div class="glyph" aria-hidden="true">' + glyph + '</div>' +
         '<div class="to">' + esc(to) + '</div>' +
         '<div class="who">' + esc(name) + '</div>' +
         (note ? '<p class="muted">' + note + '</p>' : '') +
-      '</div>' +
+      '</div>' + (extra || '') +
       btn('I am ' + esc(name), act, 'primary');
   }
 
@@ -216,6 +216,7 @@
       '<li><strong>Detectives</strong> each investigate one player per night, their first pick, and learn whether that player is mafia.</li>' +
       '<li><strong>Mediums</strong> are optional. In a game with a medium, dead players become ghosts: at the start of each night each ghost may type or draw one message. A living medium sees the messages, garbled and unsigned: every typed letter arrives, but scattered, turned, drifting and mixed with false ones. The dead may lie. Every other living player sees the same messages drowned in noise, for the same length of time, so nobody can tell who the medium is.</li>' +
       '<li><strong>Villagers</strong> pick who they suspect. It does not change the game, but it keeps every turn looking the same.</li>' +
+      '<li>The night is not silent. Unless the mayor switches it off, the living keep debating while the device goes round, and each player is asked a question to answer aloud before taking their turn. Nobody may say what they did or saw on the device.</li>' +
       '<li>The mayor can switch to one pick each instead of three. Then the most-picked name among the mafia dies, and a tie goes to the mafia member who played last.</li></ul>' +
       '<h2>Day</h2><ul>' +
       '<li>The mayor announces who died in the night. The app gives the mayor a short piece of story to read aloud at each step.</li>' +
@@ -309,6 +310,8 @@
     html += '<div><h3>Rules</h3><div class="panel">' +
       check('rank', 'Three ranked picks', 'At night everyone ranks three names. The mafia\'s rankings are added up, and a tie kills nobody. Off: one pick each.') +
       check('hiddenEnd', 'Hidden ending', 'The game does not say when the mafia are gone. Voting out a townsperson after that loses the game.') +
+      check('nightTalk', 'Talk through the night', 'The debate carries on while the device goes round at night, and the day is kept short.') +
+      check('questions', 'Table questions', 'Each night pass asks that player a question to answer aloud before their turn.') +
       check('secretVote', 'Secret voting', 'Pass the device to vote instead of a show of hands.') +
       check('tally', 'Town suspicion tally', 'Each morning, show who the villagers suspected.') +
       check('repeatProtect', 'Doctor may repeat', 'Allow protecting the same player two nights running.') +
@@ -360,8 +363,17 @@
   screens.nightPass = function () {
     var order = M.nightOrder(G);
     var p = P(order[ui.turn]);
-    var note = ui.turn === 0 ? 'Night ' + G.round + ' falls. Every living player takes a turn and picks ' + (G.settings.rank ? 'three names' : 'one name') + '.' : 'Take your night turn in private.';
-    return passScreen('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length, '🌙', 'Pass the device to', p.name, note, 'showNight');
+    var talk = G.settings.nightTalk;
+    var note = ui.turn === 0
+      ? 'Night ' + G.round + ' falls. Every living player takes a turn and picks ' + (G.settings.rank ? 'three names' : 'one name') + '.' +
+        (talk ? ' The town does not sleep: keep talking while the device goes round.' : '')
+      : 'Take your night turn in private.' + (talk ? ' Everyone else, keep talking.' : '');
+    // A question for this player to answer aloud, so the table has something to react to on every pass.
+    var ask = G.settings.questions
+      ? '<div class="panel stack ask"><h3>' + esc(p.name) + ', answer aloud before your turn</h3>' +
+        story(G.round === 1 ? 'questionFirst' : 'question', G.round + '.' + ui.turn) + '</div>'
+      : '';
+    return passScreen('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length, '🌙', 'Pass the device to', p.name, note, 'showNight', ask);
   };
 
   /* ----- the dead write to the medium ----- */
@@ -573,8 +585,10 @@
     var dayNo = G.morning ? G.morning.round : G.round;
     var alive = M.turnOrder(G).length;
     var quiet = G.settings.hiddenEnd && G.morning && G.morning.killed === null;
-    var html = bar('Day ' + dayNo) + '<h3>Mayor, read this aloud</h3>' + story('discuss', dayNo) + '<h1>Discuss</h1>' +
-      '<p>' + alive + ' players are alive. Talk it over, then vote to eliminate one player.</p>' +
+    var html = bar('Day ' + dayNo) + '<h3>Mayor, read this aloud</h3>' + story('discuss', dayNo) + '<h1>' + (G.settings.nightTalk ? 'Last words' : 'Discuss') + '</h1>' +
+      '<p>' + alive + ' players are alive. ' + (G.settings.nightTalk
+        ? 'The town talked through the night, so keep the day short: react to the news, give last words, then vote.'
+        : 'Talk it over, then vote to eliminate one player.') + '</p>' +
       (quiet ? '<div class="panel stack"><p><strong>Nobody died last night.</strong> Are the mafia all gone?</p>' +
         '<p class="small">If they are, ending the day without a vote wins the game for the town, and voting anyone out loses it. ' +
         'If they are not, ending the day without a vote gives the mafia another night.</p></div>' : '') +
