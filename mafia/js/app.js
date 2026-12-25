@@ -812,7 +812,7 @@
 
     timerStart: function () { ui.timerEnd = Date.now() + G.settings.timer * 60000; ui.buzzed = false; render(); },
     callVote: function () {
-      if (G.settings.secretVote) go('votePass', { turn: 0, voters: M.turnOrder(G), votes: {} });
+      if (G.settings.secretVote) go('votePass', { turn: 0, voters: M.shuffle(M.turnOrder(G)), votes: {} });
       else go('voteOpen');
     },
     backToDay: function () { go('day'); },
