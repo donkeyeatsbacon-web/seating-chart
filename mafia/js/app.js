@@ -367,14 +367,14 @@
   /* ----- the dead write to the medium ----- */
 
   screens.ghostPass = function () {
-    var dead = M.ghosts(G);
+    var dead = M.ghostOrder(G);
     var p = P(dead[ui.turn]);
     var note = (ui.turn === 0 ? 'Before the living take their turns, the dead may speak. ' : '') + 'Write your message in private.';
     return passScreen('Night ' + G.round + ' · The dead · ' + (ui.turn + 1) + ' of ' + dead.length, '', 'Pass the device to the ghost of', p.name, note, 'showGhost');
   };
 
   screens.ghostWrite = function () {
-    var dead = M.ghosts(G);
+    var dead = M.ghostOrder(G);
     var p = P(dead[ui.turn]);
     var draw = G.settings.ghostMode === 'draw';
     var html = bar('Night ' + G.round + ' · The dead · ' + (ui.turn + 1) + ' of ' + dead.length) +
@@ -846,7 +846,7 @@
   }
 
   function ghostDone(message) {
-    var dead = M.ghosts(G);
+    var dead = M.ghostOrder(G);
     M.sendSpirit(G, dead[ui.turn], message);
     padStrokes = [];
     if (ui.turn + 1 < dead.length) go('ghostPass', { turn: ui.turn + 1 });

@@ -161,7 +161,13 @@
      night so that seating tells nobody whose turn means what. */
   function shuffleNight(game) {
     game.night.seq = shuffle(turnOrder(game));
+    game.night.ghostSeq = shuffle(ghosts(game));
     return game.night.seq;
+  }
+
+  /* The order the dead take their turns tonight, shuffled like the living. */
+  function ghostOrder(game) {
+    return game.night.ghostSeq || ghosts(game);
   }
 
   function nightOrder(game) {
@@ -538,6 +544,7 @@
     turnOrder: turnOrder,
     shuffleNight: shuffleNight,
     nightOrder: nightOrder,
+    ghostOrder: ghostOrder,
     teammates: teammates,
     nightTargets: nightTargets,
     mafiaPicksSoFar: mafiaPicksSoFar,
