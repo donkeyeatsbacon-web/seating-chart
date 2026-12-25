@@ -41,7 +41,7 @@
   function savePrefs() { Store.save('prefs', prefs); }
 
   function persistGame() {
-    if (G) Store.save('game', { G: G, ui: ui.screen === 'confirm' ? ui.back : ui });
+    if (G && !O.want) Store.save('game', { G: G, ui: ui.screen === 'confirm' ? ui.back : ui });
   }
 
   /* ---------- installing as an app ---------- */
@@ -167,6 +167,8 @@
     votePick: 'day', voteTotals: 'day', dayResult: 'day'
   };
 
+  var ONLINE_THEME = { ghosts: 'night', night: 'night', morning: 'day', day: 'day', vote: 'day', tiebreak: 'day', voteResult: 'day' };
+
   var screens = {};
 
   screens.home = function () {
@@ -178,6 +180,8 @@
     html += '<div><h3>Game modes</h3><div class="stack">' +
       '<button class="btn mode' + (saved && saved.G && !saved.G.winner ? '' : ' primary') + '" data-act="newGame">' +
         '<strong>' + esc(M.title) + '</strong><span>' + esc(M.summary) + '</span></button>' +
+      '<button class="btn mode" data-act="onStartScreen"><strong>Own phones</strong><span>' +
+        (onSaved ? 'You were in room ' + esc(onSaved.code) + '. Tap to rejoin or start another.' : 'Classic Mafia with every player on their own device, all acting at once. Needs a connection.') + '</span></button>' +
       '<button class="btn mode" disabled><strong>More modes</strong><span>Coming later.</span></button>' +
       '</div></div>' +
       '<div class="grow"></div>';
@@ -727,7 +731,17 @@
       go('players');
     },
     newYes: function () { endGame(); go('players'); },
-    quitYes: function () { endGame(); go('home'); },
+    quitYes: function () {
+      if (O.want) {
+        // Mid-game, keep the way back in: the game cannot go on without its mayor, and anyone may have left by mistake.
+        var keep = O.v && O.v.phase !== 'lobby' && O.v.phase !== 'over' ? onSaved : null;
+        onSend({ t: 'leave' });
+        onDrop();
+        if (keep) { onSaved = keep; Store.save('online', keep); }
+        return go('home');
+      }
+      endGame(); go('home');
+    },
     confirmNo: function () { ui = ui.back; render(); },
     resume: function () {
       G = saved.G;
@@ -741,6 +755,7 @@
       render();
     },
     quit: function () {
+      if (O.want) return go('confirm', { msg: O.v && O.v.phase !== 'lobby' && O.v.phase !== 'over' ? 'Leave this room? You can rejoin from the home screen while the game lasts. Until then the mayor will have to skip your turns.' : 'Leave this room?', yesLabel: 'Leave the room', yes: 'quitYes', back: ui });
       go('confirm', { msg: 'Quit this game? It cannot be resumed.', yesLabel: 'Quit game', yes: 'quitYes', back: ui });
     },
 
@@ -1110,6 +1125,490 @@
     }
   }
 
+  /* ---------- own phones: every player on their own device ----------
+     The server keeps the game and sends each phone a view: the public facts plus
+     what that player alone may see. G is pointed at the view's game so the shared
+     helpers (names, chips, tallies, ghost letters) work unchanged. Nothing from
+     this mode is saved as the pass-and-play game. */
+
+  var SERVER = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://127.0.0.1:8787' : 'https://mafia-rooms.donkeyeatsbacon.workers.dev';
+  var O = { ws: null, v: null, key: '', code: '', token: '', name: '', err: '', want: false, retry: 0, lost: false, spiritFor: 0, spiritEnd: 0, busy: false };
+  var onSaved = Store.load('online'); // the room this phone was last in, for rejoining
+
+  function onToken() {
+    var a = new Uint8Array(16), s = '';
+    crypto.getRandomValues(a);
+    for (var i = 0; i < a.length; i++) s += (a[i] < 16 ? '0' : '') + a[i].toString(16);
+    return s;
+  }
+
+  function onConnect(code, name, token) {
+    O.code = code; O.name = name; O.token = token; O.want = true; O.err = ''; O.v = null; O.key = ''; O.retry = 0;
+    onSaved = { code: code, name: name, token: token };
+    Store.save('online', onSaved);
+    G = null;
+    onOpen();
+    go('online');
+  }
+
+  function onOpen() {
+    if (O.ws) { O.ws.onclose = null; O.ws.onmessage = null; try { O.ws.close(); } catch (e) { /* gone */ } }
+    var ws = new WebSocket(SERVER.replace(/^http/, 'ws') + '/room/' + O.code + '/ws?name=' + encodeURIComponent(O.name) + '&token=' + O.token);
+    O.ws = ws;
+    ws.onopen = function () { O.retry = 0; O.lost = false; onNote(); };
+    ws.onmessage = function (e) {
+      if (e.data === 'pong') return;
+      var m;
+      try { m = JSON.parse(e.data); } catch (err) { return; }
+      if (m.t === 'view') return onView(m.v);
+      if (m.t !== 'error') return;
+      if (m.fatal) { // the room is gone, full or already playing
+        onDrop();
+        O.err = m.msg;
+        go('onStart');
+      } else {
+        O.err = m.msg;
+        if (ui.screen === 'online') render();
+      }
+    };
+    ws.onclose = function () {
+      if (!O.want || O.ws !== ws) return;
+      O.lost = true; O.retry++;
+      onNote();
+      setTimeout(function () { if (O.want && O.ws === ws) onOpen(); }, Math.min(8000, 600 * O.retry));
+    };
+  }
+
+  /* Forget the room on this phone. */
+  function onDrop() {
+    O.want = false;
+    if (O.ws) { O.ws.onclose = null; O.ws.onmessage = null; try { O.ws.close(); } catch (e) { /* gone */ } }
+    O.ws = null; O.v = null; O.key = '';
+    onSaved = null;
+    Store.remove('online');
+    G = null;
+  }
+
+  function onSend(m) {
+    if (O.ws && O.ws.readyState === 1) { O.ws.send(JSON.stringify(m)); return true; }
+    O.err = 'Not connected. Trying again.';
+    onNote();
+    return false;
+  }
+
+  /* A new view from the server. Redraw only if something this player can see
+     changed, so that a typed message, a drawing or the drifting letters are not
+     wiped each time somebody else finishes their turn. */
+  function onView(v) {
+    var nt = v.night;
+    var key = JSON.stringify([v.phase, v.G, v.me, v.done, nt && [nt.targets, nt.need, nt.earlier], v.ack, v.vote, v.last, v.story, v.lobby, v.host]);
+    if (v.phase === 'night' && nt && O.spiritFor !== v.G.round) {
+      O.spiritFor = v.G.round;
+      O.spiritEnd = nt.spirits ? Date.now() + nt.spiritLeft : 0;
+    }
+    if (v.phase !== 'night') O.spiritFor = 0;
+    var moved = !O.v || O.v.phase !== v.phase;
+    var same = key === O.key;
+    O.v = v; O.key = key; O.err = '';
+    if (ui.screen === 'confirm') { if (ui.back.screen === 'online') G = v.G || null; return; }
+    if (ui.screen !== 'online') return;
+    G = v.G || null;
+    if (same) return onNote();
+    if (moved) { ui = { screen: 'online' }; padStrokes = []; lastScreen = null; }
+    render();
+  }
+
+  /* The line that says who the table is waiting for. It is refreshed in place. */
+  function onNoteHtml() {
+    var v = O.v, html = '';
+    if (O.lost) html += '<p class="warn small" role="status">Connection lost. Reconnecting…</p>';
+    if (O.err) html += '<p class="warn small" role="alert">' + esc(O.err) + '</p>';
+    if (!v || !v.G || !v.waiting || !v.waiting.length) return html;
+    var away = function (id) { return v.here.indexOf(id) === -1; };
+    html += '<p class="small muted">Waiting for ' + v.waiting.map(function (id) { return nm(id) + (away(id) ? ' (away)' : ''); }).join(', ') + '.</p>';
+    if (v.you === G.mayorId) {
+      html += '<details class="small"><summary>Mayor: someone not responding?</summary><div class="stack">' +
+        v.waiting.map(function (id) { return btn('Skip ' + nm(id), 'onSkip', '', 'data-id="' + id + '"'); }).join('') + '</div></details>';
+    }
+    return html;
+  }
+  function onNote() {
+    var el = document.getElementById('onNote');
+    if (el) el.innerHTML = onNoteHtml();
+  }
+  function onWait(text) {
+    return '<div class="pass"><div class="glyph" aria-hidden="true">⏳</div><p>' + text + '</p></div>';
+  }
+  function onStories(v, from, to) {
+    if (!v.story) return '';
+    return v.story.slice(from || 0, to).map(function (t) { return '<p class="story">' + esc(t) + '</p>'; }).join('');
+  }
+  function onMayor(v) { return v.you === G.mayorId; }
+
+  screens.onStart = function () {
+    var name = O.name || (onSaved && onSaved.name) || '';
+    var html = '<div class="bar"><span class="phase">Own phones</span><button class="link" data-act="home">Back</button></div>' +
+      '<h1>Everyone on their own phone</h1>' +
+      '<p class="muted">Each player joins on their own device and everyone takes their turn at the same time. Every phone needs an internet connection.</p>' +
+      (O.err ? '<p class="warn" role="alert">' + esc(O.err) + '</p>' : '');
+    if (onSaved) html += btn('Rejoin room ' + esc(onSaved.code) + ' as ' + esc(onSaved.name), 'onRejoin', 'primary');
+    html += '<div><h3>Your name</h3><input class="field" id="onName" type="text" maxlength="16" autocomplete="off" value="' + esc(name) + '" placeholder="Name"></div>' +
+      '<div class="panel stack"><h3>Start a room</h3><p class="small muted">You will be the mayor: you set up the game and read the story aloud.</p>' +
+        btn('Host a new room', 'onHost', onSaved ? '' : 'primary', O.busy ? 'disabled' : '') + '</div>' +
+      '<div class="panel stack"><h3>Join a room</h3>' +
+        '<input class="field code" id="onCode" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Room code" aria-label="Room code">' +
+        btn('Join', 'onJoin') + '</div>';
+    return html;
+  };
+
+  var onPhase = {};
+
+  onPhase.lobby = function (v) {
+    var L = v.lobby, u = L.setup, s = u.settings, n = L.members.length, manual = u.countsMode === 'manual';
+    var html = bar('Room ' + v.code) +
+      '<div class="panel result"><div class="muted">Room code</div><div class="big code">' + esc(v.code) + '</div>' +
+      '<p class="small muted">On each phone, open rosterhelper.com/mafia, choose Own phones and enter this code.</p></div>' +
+      '<div class="panel stack"><h3>' + plural(n, 'player') + ' in the room</h3><div class="chips">' + L.members.map(function (m, i) {
+        return '<span class="chip' + (i === L.host ? ' star' : '') + '">' + esc(m) + '</span>';
+      }).join('') + '</div><p class="small muted">★ host and mayor</p></div><div id="onNote">' + onNoteHtml() + '</div>';
+    if (!v.host) return html + onWait('Waiting for ' + esc(L.members[L.host] || 'the host') + ' to start the game.');
+
+    function check(key, label, hint) {
+      return '<label class="opt"><span class="lbl">' + label + '<small>' + hint + '</small></span>' +
+        '<input type="checkbox" data-on="s.' + key + '"' + (s[key] ? ' checked' : '') + '></label>';
+    }
+    function select(key, label, hint, options) {
+      return '<label class="opt"><span class="lbl">' + label + '<small>' + hint + '</small></span><select data-on="s.' + key + '">' +
+        options.map(function (o) { return '<option value="' + o[0] + '"' + (String(s[key]) === String(o[0]) ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>';
+    }
+    html += '<div><h3>Roles</h3><div class="seg" role="group" aria-label="How to choose role counts">' +
+      '<button class="' + (manual ? 'on' : '') + '" data-act="onMode" data-v="manual" aria-pressed="' + manual + '">Mayor chooses</button>' +
+      '<button class="' + (manual ? '' : 'on') + '" data-act="onMode" data-v="random" aria-pressed="' + !manual + '">Randomize</button></div></div>';
+    if (manual) {
+      var c = u.counts;
+      html += '<div class="panel">';
+      [['mafia', 'Mafia'], ['doctor', 'Doctors'], ['detective', 'Detectives'], ['medium', 'Mediums']].forEach(function (r) {
+        html += '<div class="stepper"><span class="role-' + r[0] + '"><strong>' + r[1] + '</strong></span><span class="ctl">' +
+          '<button class="icon" data-act="onStep" data-role="' + r[0] + '" data-d="-1" aria-label="Fewer ' + r[1] + '">−</button>' +
+          '<span class="val">' + c[r[0]] + '</span>' +
+          '<button class="icon" data-act="onStep" data-role="' + r[0] + '" data-d="1" aria-label="More ' + r[1] + '">+</button></span></div>';
+      });
+      html += (L.error ? '<p class="warn" role="alert">' + esc(L.error) + '</p>' : '') + '</div>';
+    } else {
+      html += '<div class="panel stack"><p>The app picks the counts when the game starts.</p>' +
+        '<label class="opt"><span class="lbl">Tell everyone the counts<small>Off keeps them hidden until the game ends.</small></span>' +
+        '<input type="checkbox" data-on="showRandom"' + (u.showRandom ? ' checked' : '') + '></label>' +
+        '<label class="opt"><span class="lbl">Include a medium<small>One player who receives garbled messages from the dead.</small></span>' +
+        '<input type="checkbox" data-on="randomMedium"' + (u.randomMedium ? ' checked' : '') + '></label>' +
+        (L.error ? '<p class="warn" role="alert">' + esc(L.error) + '</p>' : '') + '</div>';
+    }
+    html += '<div><h3>Rules</h3><div class="panel">' +
+      check('rank', 'Three ranked picks', 'At night everyone ranks three names. The mafia\'s rankings are added up, and a tie kills nobody. Off: one pick each.') +
+      check('hiddenEnd', 'Hidden ending', 'The game does not say when the mafia are gone. Voting out a townsperson after that loses the game.') +
+      check('tally', 'Town suspicion tally', 'Each morning, show who the villagers suspected.') +
+      check('repeatProtect', 'Doctor may repeat', 'Allow protecting the same player two nights running.') +
+      select('tie', 'Tied vote', 'What happens when the vote is tied.', [['none', 'Nobody is out'], ['mayor', 'Mayor decides']]) +
+      ((manual ? u.counts.medium > 0 : u.randomMedium)
+        ? select('ghostMode', 'Messages from the dead', 'How dead players write to the medium.', [['type', 'Typed'], ['draw', 'Drawn']]) +
+          select('ghostClarity', 'How garbled', 'How much of each message is spoiled on the way.', [[1, 'Murky'], [2, 'Faint'], [3, 'Barely there']])
+        : '') +
+      check('revealOnDeath', 'Special: reveal role on death', 'Show what a dead player was. This can give away when the mafia are gone.') +
+      '</div><p class="small muted">Everyone votes in private on their own phone.</p></div>' +
+      '<div class="sticky">' + btn('Start the game', 'onStartGame', 'primary', L.error ? 'disabled' : '') + '</div>';
+    return html;
+  };
+
+  onPhase.reveal = function (v) {
+    var p = P(v.you), r = M.ROLES[v.me.role], mates = v.me.mates, extra = '';
+    if (v.me.role === 'mafia') extra = mates.length ? 'Your fellow mafia: <strong>' + mates.map(nm).join(', ') + '</strong>' : 'You are the only mafia.';
+    else if (v.me.role === 'doctor' && mates.length) extra = 'Other doctors: <strong>' + mates.map(nm).join(', ') + '</strong>';
+    return bar('Roles') + '<h2>' + esc(p.name) + ', this is for your eyes only</h2>' +
+      '<p class="small muted">' + esc(countsLine()) + '</p>' +
+      '<button class="hold" id="hold" aria-label="Press and hold to see your role">' +
+        '<span class="front"><span class="big">Press and hold</span><br><span class="muted">Your role shows while you hold. Let go to hide it.</span></span>' +
+        '<span class="secret"><span class="muted">You are</span>' +
+          '<span class="role-name role-' + v.me.role + '">' + esc(r.name) + '</span><span>' + esc(r.blurb) + '</span>' +
+          (extra ? '<span>' + extra + '</span>' : '') + (onMayor(v) ? '<span class="muted">You are also the mayor.</span>' : '') +
+        '</span></button>' +
+      (v.done ? '<p class="center">You are ready.</p>' : btn('Press this button once you know your role', 'onReady', 'primary', 'id="revealDone" disabled')) +
+      '<div id="onNote">' + onNoteHtml() + '</div>';
+  };
+
+  onPhase.opening = function (v) {
+    if (!onMayor(v)) return bar('Before night 1') + onWait('Listen to ' + nm(G.mayorId) + ', the mayor.');
+    return bar('Before night 1') + '<h3>Mayor, read this aloud</h3>' + onStories(v) +
+      '<div class="grow"></div>' + btn('Begin night 1', 'onNext', 'primary');
+  };
+
+  onPhase.ghosts = function (v) {
+    var head = bar('Night ' + G.round + ' · The dead');
+    var note = '<div id="onNote">' + onNoteHtml() + '</div>';
+    if (v.me.alive) return head + '<h2>The dead are trying to speak</h2>' + onWait('The ghosts are writing. Your turn comes next.') + note;
+    if (v.done) return head + '<h2>Your turn is done</h2>' + onWait('Stay silent while the others finish.') + note;
+    var draw = G.settings.ghostMode === 'draw';
+    var html = head + '<h2>' + nm(v.you) + ', you are dead, but not silent</h2>' +
+      '<p>' + (draw ? 'Draw a message for the medium.' : 'Write a message for the medium.') +
+      ' It will arrive garbled, and nobody will know who sent it. You may say anything, true or false.</p>';
+    if (draw) {
+      html += '<canvas class="pad" id="pad" aria-label="Drawing area"></canvas>' +
+        '<p class="small muted">Draw big. Only a rough, blocky copy gets through.</p>' +
+        '<div class="grow"></div><div class="row">' + btn('Clear', 'ghostClear') + btn('Send', 'onGhost', 'primary') + '</div>';
+    } else {
+      html += '<input class="ghost-input" type="text" id="ghostText" maxlength="' + M.MAX_MESSAGE + '" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Your message" placeholder="Up to ' + M.MAX_MESSAGE + ' letters">' +
+        '<p class="small muted">Letters, numbers and spaces only. Every letter will arrive, but scattered across the page, turned about and mixed with false ones.</p>' +
+        '<div class="grow"></div>' + btn('Send', 'onGhost', 'primary');
+    }
+    return html + btn('Send nothing', 'onGhostSkip') + note;
+  };
+
+  function onAckHtml(v) {
+    var a = v.ack, role = v.me.role;
+    var first = a.picks.length ? a.picks[0] : null;
+    var list = a.picks.map(function (t, i) { return (a.picks.length > 1 ? (i + 1) + '. ' : '') + nm(t); }).join('<br>');
+    if (first === null) return '<div class="big">Nothing to do</div>';
+    if (role === 'detective') return '<div class="big">' + nm(first) + ' is ' + (a.isMafia ? '<span class="role-mafia">Mafia</span>' : '<span class="role-doctor">not Mafia</span>') + '</div>';
+    if (role === 'mafia') return '<div class="big">' + (a.picks.length > 1 ? 'Your ranking' : 'Your pick') + '<br>' + list + '</div>';
+    if (role === 'doctor') return '<div class="big">You are protecting ' + nm(first) + '</div>';
+    return '<div class="big">You suspect<br>' + list + '</div>';
+  }
+
+  onPhase.night = function (v) {
+    var head = bar('Night ' + G.round);
+    var note = '<div id="onNote">' + onNoteHtml() + '</div>';
+    if (!v.me.alive) return head + '<h2>You are dead</h2>' + onWait('Stay silent while the living take their turns.') + note;
+    if (v.done) {
+      return head + '<h2>Your turn is done</h2>' +
+        (v.ack ? '<details class="panel"><summary>What you did tonight (private)</summary><div class="result">' + onAckHtml(v) + '</div></details>' : '') +
+        onWait('Wait for the others.') + note;
+    }
+    var nt = v.night, role = v.me.role, r = M.ROLES[role], html;
+    if (nt.spirits && Date.now() < O.spiritEnd) {
+      var heard = G.night.spirits, draw = G.settings.ghostMode === 'draw';
+      html = head + '<h2>' + nm(v.you) + ', the dead are trying to speak</h2>';
+      if (role !== 'medium') html += '<p>You are not a medium. To you it is only noise.</p>' + noiseHtml();
+      else if (!heard.length) html += '<div class="panel result"><div class="big">Silence</div><p class="muted">You are the medium, but the dead sent nothing tonight.</p></div>';
+      else {
+        html += '<p>You are the medium. ' + (heard.length === 1 ? 'One message has' : heard.length + ' messages have') + ' come through. ' +
+          (draw ? 'Parts are missing and some marks are false.' : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned.') +
+          ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
+      }
+      return html + '<div class="grow"></div><div class="sticky"><div class="countdown" id="spiritGo"></div><p class="muted center">The messages fade when this reaches zero.</p></div>';
+    }
+    html = head + '<h2>' + nm(v.you) + ', you are <span class="role-' + role + '">' + esc(article(r.name)) + '</span></h2>' +
+      '<p>' + esc(G.settings.rank ? r.rankPrompt : r.prompt) + '</p>';
+    if (!nt.need) {
+      return html + '<div class="panel">There is nobody you can choose tonight.</div><div class="grow"></div>' + btn('Confirm', 'onPick', 'primary') + note;
+    }
+    if (G.settings.rank) {
+      var picked = ui.rank || [];
+      html += '<p class="small muted">Tap ' + plural(nt.need, 'name') + ' in order. Tap a name again to take it off.</p><div class="choices">';
+      nt.targets.forEach(function (t) {
+        var place = picked.indexOf(t);
+        html += '<button class="choice' + (place !== -1 ? ' on' : '') + '" data-act="onRank" data-id="' + t + '" aria-pressed="' + (place !== -1) + '">' +
+          '<span>' + nm(t) + '</span><span class="mark">' + (place !== -1 ? place + 1 : '') + '</span></button>';
+      });
+      return html + '</div><div class="grow"></div><div class="sticky">' +
+        btn(picked.length < nt.need ? 'Pick ' + (nt.need - picked.length) + ' more' : 'Confirm', 'onPick', 'primary', picked.length === nt.need ? '' : 'disabled') + '</div>' + note;
+    }
+    if (nt.earlier.length) {
+      html += '<div class="panel small">Tonight so far: ' + nt.earlier.map(function (e) {
+        return '<strong>' + nm(e.by) + '</strong> chose <strong>' + nm(e.target) + '</strong>';
+      }).join('; ') + '.</div>';
+    }
+    return html + choiceList(nt.targets, ui.sel) + '<div class="grow"></div><div class="sticky">' +
+      btn('Confirm', 'onPick', 'primary', ui.sel === undefined ? 'disabled' : '') + '</div>' + note;
+  };
+
+  onPhase.morning = function (v) {
+    var m = G.morning, boss = onMayor(v);
+    var html = bar('Morning ' + m.round) + (boss ? '<h3>Mayor, read this aloud</h3>' + onStories(v) : '');
+    if (m.killed === null) {
+      html += '<div class="panel result"><div class="glyph" aria-hidden="true">☀️</div><div class="big">Nobody died last night</div>' +
+        (G.settings.hiddenEnd ? '<p>Either the mafia were stopped, or there are no mafia left.</p>' : '') + '</div>';
+    } else {
+      html += '<div class="panel result"><div class="glyph" aria-hidden="true">🕯️</div><div class="big">' + nm(m.killed) + ' was killed in the night</div><div class="stamp">Deceased</div>' +
+        (G.settings.revealOnDeath && P(m.killed).role ? '<p>' + nm(m.killed) + ' was <strong class="role-' + P(m.killed).role + '">' + esc(article(role(m.killed).name)) + '</strong>.</p>' : '') + '</div>';
+    }
+    if (G.settings.tally) {
+      html += '<div class="panel"><h3>Town suspicion' + (G.settings.rank ? ' (points)' : '') + '</h3>' +
+        (m.tally.length ? tallyBars(m.tally) : '<p class="muted">No villager picks last night.</p>') + '</div>';
+    }
+    if (v.ack) html += '<details class="panel"><summary>What you did last night (private)</summary><div class="result">' + onAckHtml(v) + '</div></details>';
+    return html + '<div class="grow"></div>' + (boss ? btn(G.ending ? 'See how the game ended' : 'Start day ' + m.round, 'onNext', 'primary')
+      : '<p class="center muted">The mayor moves the game on.</p>');
+  };
+
+  onPhase.day = function (v) {
+    var dayNo = G.morning ? G.morning.round : G.round, boss = onMayor(v);
+    var alive = G.players.filter(function (p) { return p.alive; }).length;
+    var quiet = G.settings.hiddenEnd && G.morning && G.morning.killed === null;
+    var html = bar('Day ' + dayNo) + (boss ? '<h3>Mayor, read this aloud</h3>' + onStories(v, 0, 1) : '') + '<h1>Discuss</h1>' +
+      '<p>' + alive + ' players are alive. Talk it over, then vote to eliminate one player.</p>' +
+      (quiet ? '<div class="panel stack"><p><strong>Nobody died last night.</strong> Are the mafia all gone?</p>' +
+        '<p class="small">If they are, ending the day without a vote wins the game for the town, and voting anyone out loses it. ' +
+        'If they are not, ending the day without a vote gives the mafia another night.</p></div>' : '') +
+      '<div class="panel stack">' + rosterChips() + '<p class="small muted">' + esc(countsLine()) + '</p></div>' +
+      '<p class="small muted">Everyone votes in private on their own phone. On a tie, ' + (G.settings.tie === 'mayor' ? 'the mayor decides.' : 'nobody is eliminated.') + '</p>' +
+      (v.me.alive ? '' : '<p class="small muted">You are dead: stay silent, and you do not vote.</p>') +
+      '<div id="onNote">' + onNoteHtml() + '</div><div class="grow"></div>';
+    if (!boss) return html + '<p class="center muted">The mayor will call the vote.</p>';
+    return html + '<h3>When the talk is done, read this aloud</h3>' + onStories(v, 1) +
+      btn('Call the vote', 'onCallVote', 'primary') + (quiet ? btn('End the day without a vote', 'onRest') : '');
+  };
+
+  onPhase.vote = function (v) {
+    var dayNo = G.morning ? G.morning.round : G.round;
+    var head = bar('Day ' + dayNo + ' · Vote'), note = '<div id="onNote">' + onNoteHtml() + '</div>';
+    if (!v.me.alive) return head + '<h2>The town is voting</h2>' + onWait('You are dead, so you do not vote.') + note;
+    if (v.done) return head + '<h2>Your vote is in</h2>' + onWait('Wait for the others.') + note;
+    return head + '<h2>' + nm(v.you) + ', who should be eliminated?</h2><p class="muted">Your vote is private.</p>' +
+      choiceList(v.vote.options, ui.sel, 'Abstain') + '<div class="grow"></div><div class="sticky">' +
+      btn('Cast vote', 'onVote', 'primary', ui.sel === undefined ? 'disabled' : '') + '</div>' + note;
+  };
+
+  function onTotals(v) {
+    var c = v.last && v.last.counts;
+    if (!c) return '';
+    return '<div class="panel"><h3>The votes</h3>' + (c.length ? tallyBars(c) : '<p class="muted">Everyone abstained.</p>') + '</div>';
+  }
+
+  onPhase.tiebreak = function (v) {
+    var dayNo = G.morning ? G.morning.round : G.round;
+    var html = bar('Day ' + dayNo + ' · Vote') + onTotals(v) + '<div id="onNote">' + onNoteHtml() + '</div><div class="grow"></div>';
+    if (!onMayor(v)) return html + '<p class="center">It is a tie. ' + nm(G.mayorId) + ', the mayor, decides.</p>';
+    return html + '<p class="center">It is a tie. Mayor, choose who is eliminated.</p>' +
+      v.last.top.map(function (id) { return btn(nm(id), 'onTie', '', 'data-id="' + id + '"'); }).join('') +
+      btn('Nobody is eliminated', 'onTie', '', 'data-id="none"');
+  };
+
+  onPhase.voteResult = function (v) {
+    var out = v.last.out, boss = onMayor(v);
+    var html = bar('Day ' + (G.round - 1) + ' ends') + (boss ? '<h3>Mayor, read this aloud</h3>' + onStories(v, 0, 1) : '');
+    if (out === null) {
+      html += '<div class="panel result"><div class="glyph" aria-hidden="true">🤝</div><div class="big">' + (v.last.rested ? 'The day ended without a vote' : 'Nobody was eliminated') + '</div></div>';
+    } else {
+      html += '<div class="panel result"><div class="glyph" aria-hidden="true">⚖️</div><div class="big">' + nm(out) + ' was voted out</div><div class="stamp">Voted out</div>' +
+        (G.settings.revealOnDeath && P(out).role ? '<p>' + nm(out) + ' was <strong class="role-' + P(out).role + '">' + esc(article(role(out).name)) + '</strong>.</p>' : '') + '</div>';
+    }
+    html += onTotals(v) + '<div class="grow"></div>';
+    if (!boss) return html + '<p class="center muted">The mayor moves the game on.</p>';
+    return html + (G.ending ? '' : '<h3>Then read this aloud</h3>' + onStories(v, 1)) +
+      btn(G.ending ? 'See how the game ended' : 'Begin night ' + G.round, 'onNext', 'primary');
+  };
+
+  onPhase.over = function (v) {
+    var town = G.winner === 'town';
+    var title = town ? 'The town wins' : G.winner === 'nobody' ? 'The town loses' : 'The mafia win';
+    var why = G.winner === 'nobody' ? 'The mafia were already gone, and the town voted out one of its own.'
+      : !town ? 'The mafia now equal or outnumber the town.'
+      : G.settings.hiddenEnd ? 'The mafia were all gone, and the town let the day pass in peace.'
+      : 'Every mafia member has been eliminated.';
+    return '<div class="hero"><div class="tag">Game over</div><h1 class="' + (town ? 'role-doctor' : 'role-mafia') + '">' + title + '</h1><div class="stamp">Case closed</div></div>' +
+      (onMayor(v) ? '<h3>Mayor, read this aloud</h3>' + onStories(v) : '') +
+      '<p class="center muted">' + why + '</p>' +
+      '<div class="panel"><table class="roster">' + G.players.map(function (p) {
+        return '<tr class="' + (p.alive ? '' : 'dead') + '"><td>' + esc(p.name) + (p.id === G.mayorId ? ' ★' : '') +
+          '</td><td class="role-' + p.role + '">' + esc(M.ROLES[p.role].name) + '</td></tr>';
+      }).join('') + '</table></div>' +
+      '<p class="small muted center">★ mayor · crossed out = dead</p><div class="grow"></div>' +
+      (v.host ? btn('Play again in this room', 'onAgain', 'primary') : '<p class="center muted">The host can start another game in this room.</p>') +
+      btn('Leave the room', 'quit');
+  };
+
+  screens.online = function () {
+    var v = O.v;
+    if (!v) {
+      return '<div class="bar"><span class="phase">Room ' + esc(O.code) + '</span><button class="link" data-act="onCancel">Cancel</button></div>' +
+        onWait('Connecting to the room…') + '<div id="onNote">' + onNoteHtml() + '</div>';
+    }
+    return onPhase[v.phase](v);
+  };
+
+  /* After drawing an online screen: hook up whatever it shows. */
+  function onBind() {
+    var v = O.v;
+    if (!v) return;
+    if (document.getElementById('hold')) bindHold();
+    if (document.getElementById('pad')) bindPad();
+    if (document.getElementById('spiritGo')) {
+      bindFields();
+      var tickOn = function () {
+        var el = document.getElementById('spiritGo');
+        var left = Math.ceil((O.spiritEnd - Date.now()) / 1000);
+        if (left > 0) { if (el) el.textContent = left; } else if (ui.screen === 'online') render();
+      };
+      tickOn();
+      timerHandle = setInterval(tickOn, 250);
+    }
+  }
+
+  var onActions = {
+    onStartScreen: function () { O.err = ''; go('onStart'); },
+    onHost: function () {
+      var name = (document.getElementById('onName').value || '').trim();
+      if (!name) { O.err = 'Enter your name first.'; return render(); }
+      O.name = name; O.err = ''; O.busy = true; render();
+      fetch(SERVER + '/room', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
+        O.busy = false;
+        if (!d.code) throw new Error(d.error || 'The room could not be made.');
+        onConnect(d.code, name, onToken());
+      }).catch(function (e) {
+        O.busy = false;
+        O.err = e && e.message && !/fetch|network/i.test(e.message) ? e.message : 'Could not reach the room server. Check your connection.';
+        if (ui.screen === 'onStart') render();
+      });
+    },
+    onJoin: function () {
+      var name = (document.getElementById('onName').value || '').trim();
+      var code = (document.getElementById('onCode').value || '').toUpperCase().replace(/[^A-Z]/g, '');
+      O.name = name;
+      if (!name) { O.err = 'Enter your name first.'; return render(); }
+      if (code.length !== 4) { O.err = 'A room code is four letters.'; return render(); }
+      onConnect(code, name, onSaved && onSaved.code === code && onSaved.name === name ? onSaved.token : onToken());
+    },
+    onRejoin: function () { onConnect(onSaved.code, onSaved.name, onSaved.token); },
+    onCancel: function () { onDrop(); go('onStart'); },
+    onMode: function (d) { onSend({ t: 'setup', patch: { countsMode: d.v } }); },
+    onStep: function (d) {
+      var c = {}, cur = O.v.lobby.setup.counts;
+      for (var k in cur) c[k] = cur[k];
+      c[d.role] = Math.max(d.role === 'mafia' ? 1 : 0, c[d.role] + Number(d.d));
+      onSend({ t: 'setup', patch: { counts: c } });
+    },
+    onStartGame: function () { onSend({ t: 'start' }); },
+    onReady: function () { onSend({ t: 'ready' }); },
+    onNext: function () { onSend({ t: 'next' }); },
+    onSkip: function (d) { onSend({ t: 'skip', id: Number(d.id) }); },
+    onGhost: function () {
+      var input = document.getElementById('ghostText');
+      if (onSend({ t: 'ghost', message: input ? input.value : padStrokes })) padStrokes = [];
+    },
+    onGhostSkip: function () { if (onSend({ t: 'ghost', message: null })) padStrokes = []; },
+    onRank: function (d) {
+      var id = Number(d.id), list = (ui.rank || []).slice(), at = list.indexOf(id);
+      if (at !== -1) list.splice(at, 1);
+      else if (list.length < O.v.night.need) list.push(id);
+      ui.rank = list;
+      render();
+    },
+    onPick: function () {
+      var need = O.v.night.need;
+      onSend({ t: 'pick', picks: !need ? [] : G.settings.rank ? (ui.rank || []) : [ui.sel] });
+    },
+    onCallVote: function () { onSend({ t: 'callVote' }); },
+    onRest: function () { onSend({ t: 'restDay' }); },
+    onVote: function () { onSend({ t: 'vote', id: ui.sel === 'none' ? null : ui.sel }); },
+    onTie: function (d) { onSend({ t: 'tiebreak', id: d.id === 'none' ? null : Number(d.id) }); },
+    onAgain: function () { onSend({ t: 'again' }); }
+  };
+  for (var onKey in onActions) actions[onKey] = onActions[onKey];
+
+  // Keep the connection honest: a phone that slept may hold a dead socket.
+  setInterval(function () { if (O.want && O.ws && O.ws.readyState === 1) O.ws.send('ping'); }, 25000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && O.want && (!O.ws || O.ws.readyState > 1)) onOpen();
+  });
+
   /* ---------- render and events ---------- */
 
   function render() {
@@ -1117,10 +1616,12 @@
     if (floatHandle) { cancelAnimationFrame(floatHandle); floatHandle = null; }
     app.innerHTML = screens[ui.screen]();
     document.body.dataset.skin = prefs.skin;
-    document.body.dataset.theme = THEME[ui.screen === 'confirm' ? ui.back.screen : ui.screen] || 'base';
+    var themed = ui.screen === 'confirm' ? ui.back.screen : ui.screen;
+    document.body.dataset.theme = (themed === 'online' ? ONLINE_THEME[O.v ? O.v.phase : ''] : THEME[themed]) || 'base';
     if (ui.screen !== lastScreen) { window.scrollTo(0, 0); lastScreen = ui.screen; }
     persistGame();
 
+    if (ui.screen === 'online') onBind();
     if (ui.screen === 'reveal') bindHold();
     if (ui.screen === 'ghostWrite' && document.getElementById('pad')) bindPad();
     if (ui.screen === 'spirits') { bindFields(); tickSpirit(); timerHandle = setInterval(tickSpirit, 250); }
@@ -1135,7 +1636,7 @@
         try { pad.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       }
       pad.classList.add('showing');
-      done.disabled = false;
+      if (done) done.disabled = false;
     }
     function hide() { pad.classList.remove('showing'); }
     pad.addEventListener('pointerdown', show);
@@ -1167,6 +1668,10 @@
       if (el.type === 'checkbox') prefs.settings[key] = el.checked;
       else prefs.settings[key] = (key === 'timer' || key === 'ghostClarity') ? Number(el.value) : el.value;
       savePrefs();
+    } else if (el.dataset.on) {
+      var on = el.dataset.on, val = el.type === 'checkbox' ? el.checked : on === 's.ghostClarity' ? Number(el.value) : el.value, patch = {};
+      if (on.indexOf('s.') === 0) { patch.settings = {}; patch.settings[on.slice(2)] = val; } else patch[on] = val;
+      onSend({ t: 'setup', patch: patch });
     } else if (el.dataset.pref) {
       prefs[el.dataset.pref] = el.checked;
       savePrefs();

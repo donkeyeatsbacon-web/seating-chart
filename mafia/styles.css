@@ -349,3 +349,10 @@ body[data-skin="file"] .story { font-style: normal; font-size: 1.1rem; }
 /* The question a player answers aloud before a night turn */
 .ask { text-align: left; }
 .ask h3 { margin: 0; }
+
+/* ---------- Own phones ---------- */
+.field { width: 100%; font: inherit; font-size: 1.2rem; padding: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); }
+.field.code, .big.code { text-transform: uppercase; letter-spacing: .3em; font-family: ui-monospace, 'Courier New', monospace; }
+.big.code { font-size: 2.6rem; font-weight: 700; }
+details > summary { cursor: pointer; padding: 6px 0; color: var(--muted); }
+details .stack { margin-top: 8px; }

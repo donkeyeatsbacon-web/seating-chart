@@ -1,6 +1,6 @@
 /* Offline support. This app shares its website with others, so it only ever clears its own saved copies.
     Bump VERSION whenever any app file changes, so phones fetch the new copy. */
-var VERSION = 'mafia-v23';
+var VERSION = 'mafia-v24';
 var FILES = [
   './',
   'index.html',
@@ -31,6 +31,7 @@ self.addEventListener('activate', function (e) {
 /* Network first, so updates show up straight away; fall back to the saved copy when offline. */
 self.addEventListener('fetch', function (e) {
   if (e.request.method !== 'GET') return;
+  if (new URL(e.request.url).origin !== self.location.origin) return; // the room server is never cached
   e.respondWith(
     fetch(e.request).then(function (res) {
       var copy = res.clone();
