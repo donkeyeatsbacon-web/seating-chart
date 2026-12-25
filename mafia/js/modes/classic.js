@@ -157,6 +157,17 @@
       .map(function (p) { return p.id; });
   }
 
+  /* The order the device is passed tonight: the living, shuffled afresh each
+     night so that seating tells nobody whose turn means what. */
+  function shuffleNight(game) {
+    game.night.seq = shuffle(turnOrder(game));
+    return game.night.seq;
+  }
+
+  function nightOrder(game) {
+    return game.night.seq || turnOrder(game);
+  }
+
   /* Other players who share this player's role and are known to them.
      Mafia know the mafia; doctors know the doctors (they cannot protect each other). */
   function teammates(game, id) {
@@ -525,6 +536,8 @@
     shuffle: shuffle,
     newGame: newGame,
     turnOrder: turnOrder,
+    shuffleNight: shuffleNight,
+    nightOrder: nightOrder,
     teammates: teammates,
     nightTargets: nightTargets,
     mafiaPicksSoFar: mafiaPicksSoFar,

@@ -358,7 +358,7 @@
   };
 
   screens.nightPass = function () {
-    var order = M.turnOrder(G);
+    var order = M.nightOrder(G);
     var p = P(order[ui.turn]);
     var note = ui.turn === 0 ? 'Night ' + G.round + ' falls. Every living player takes a turn and picks ' + (G.settings.rank ? 'three names' : 'one name') + '.' : 'Take your night turn in private.';
     return passScreen('Night ' + G.round + ' · ' + (ui.turn + 1) + ' of ' + order.length, '🌙', 'Pass the device to', p.name, note, 'showNight');
@@ -442,7 +442,7 @@
   /* Every living player sees a screen like this for the same length of time, so
      that a medium reading messages cannot be told apart from anyone else. */
   screens.spirits = function () {
-    var order = M.turnOrder(G);
+    var order = M.nightOrder(G);
     var id = order[ui.turn];
     var heard = M.spiritsFor(G, id);
     var draw = G.settings.ghostMode === 'draw';
@@ -462,7 +462,7 @@
   };
 
   screens.nightPick = function () {
-    var order = M.turnOrder(G);
+    var order = M.nightOrder(G);
     var id = order[ui.turn];
     var p = P(id);
     var r = M.ROLES[p.role];
@@ -505,7 +505,7 @@
   };
 
   screens.nightAck = function () {
-    var order = M.turnOrder(G);
+    var order = M.nightOrder(G);
     var p = P(order[ui.turn]);
     var a = ui.ack;
     var first = a.picks.length ? a.picks[0] : null;
@@ -691,7 +691,7 @@
   function parseSel(v) { return v === 'none' ? 'none' : Number(v); }
 
   function advanceNight() {
-    var order = M.turnOrder(G);
+    var order = M.nightOrder(G);
     if (ui.turn + 1 < order.length) return go('nightPass', { turn: ui.turn + 1 });
     M.resolveNight(G);
     go('mayorPass', { next: 'morning' });
@@ -790,7 +790,7 @@
       var list = (ui.rank || []).slice();
       var at = list.indexOf(id);
       if (at !== -1) list.splice(at, 1);
-      else if (list.length < M.picksNeeded(G, M.turnOrder(G)[ui.turn])) list.push(id);
+      else if (list.length < M.picksNeeded(G, M.nightOrder(G)[ui.turn])) list.push(id);
       ui.rank = list;
       render();
     },
@@ -800,7 +800,7 @@
       else go('nightPick', { turn: ui.turn });
     },
     nightConfirm: function () {
-      var id = M.turnOrder(G)[ui.turn];
+      var id = M.nightOrder(G)[ui.turn];
       var picks = G.settings.rank ? (ui.rank || []) : (ui.sel === undefined ? [] : [ui.sel]);
       var res = M.submitNightPick(G, id, picks);
       go('nightAck', { turn: ui.turn, ack: { picks: picks, isMafia: !!res.isMafia } });
@@ -840,6 +840,7 @@
   /* A night opens with the dead writing, if this game has a medium and anyone has died. */
   function startNight() {
     padStrokes = [];
+    M.shuffleNight(G);
     if (M.ghostsWrite(G)) go('ghostPass', { turn: 0 });
     else go('nightPass', { turn: 0 });
   }
