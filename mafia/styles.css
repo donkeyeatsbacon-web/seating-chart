@@ -342,3 +342,6 @@ body[data-skin="file"] .story { font-style: normal; font-size: 1.1rem; }
 .spirit-field .g.turning i { transition: transform .15s ease-out; }
 .spirit-field .g.held.turning i { transition: none; }
 .spirit-field.sea { height: 56vh; min-height: 340px; font-size: 1.5rem; border: 1px solid var(--line); border-radius: var(--radius); }
+
+/* Seconds left with the ghost messages */
+.countdown { font-size: 2.6rem; font-weight: 700; text-align: center; line-height: 1.1; font-variant-numeric: tabular-nums; }

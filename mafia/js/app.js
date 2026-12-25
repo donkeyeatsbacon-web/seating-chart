@@ -458,7 +458,7 @@
           : 'Every letter of it is here, but so are letters that were never sent. It began at the top left, and the letters have drifted and turned.') +
         ' The dead may lie.</p>' + heard.map(spiritHtml).join('');
     }
-    return html + '<div class="grow"></div><div class="sticky">' + btn('Listen…', 'spiritDone', 'primary', 'id="spiritGo" disabled') + '</div>';
+    return html + '<div class="grow"></div><div class="sticky">' + '<div class="countdown" id="spiritGo" aria-live="off"></div><p class="muted center">The messages fade when this reaches zero.</p></div>';
   };
 
   screens.nightPick = function () {
@@ -834,7 +834,7 @@
     endToHome: function () { endGame(); go('home'); }
   };
 
-  var SPIRIT_MS = 8000; // how long every living player waits on the "listening" screen
+  var SPIRIT_MS = 10000; // how long every living player gets with the messages before they fade
   var padStrokes = [];  // the drawing a ghost is making; never saved
 
   /* A night opens with the dead writing, if this game has a medium and anyone has died. */
@@ -1036,8 +1036,8 @@
     var go = document.getElementById('spiritGo');
     if (!go) return;
     var left = Math.ceil(((ui.until || 0) - Date.now()) / 1000);
-    if (left > 0) { go.disabled = true; go.textContent = 'Listen… ' + left; }
-    else { go.disabled = false; go.textContent = 'Continue'; }
+    if (left > 0) go.textContent = left;
+    else if (ui.screen === 'spirits') actions.spiritDone();
   }
 
   function finishDay(id) {
